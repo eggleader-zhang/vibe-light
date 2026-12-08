@@ -67,9 +67,9 @@ Vite 将产物写入 `internal/web/dist`，Go 编译时将整个目录嵌入可�
 仅部署中转时可运行 `go run ./cmd/relay`。统一服务使用相同的 Vibe 协议与 `vibe-agent` 配置。
 
 ```text
-Codex / Antigravity → vibe-agent hook → Unix Socket → vibe-agent daemon
-                                                             ↓ HTTPS PUT
-ESP32 / 查看端 ← GET / SSE ← relay ←──────────────────────────┘
+Codex / Antigravity → vibe-agent hook → 本机端点 → vibe-agent daemon
+                                                        ↓ HTTPS PUT
+ESP32 / 查看端 ← GET / SSE ← relay ←──────────────────────┘
 ```
 
 ## 状态规则
@@ -167,17 +167,22 @@ curl -N -H "Authorization: Bearer ${VIBE_VIEW_TOKEN:-$VIBE_TOKEN}" \
 
 ## Docker 部署
 
-在仓库根目录复制 `.env.example` 并填入密钥。Compose 使用 `env_file` 的 `raw` 格式保留 bcrypt 哈希中的 `$`，需要 Docker Compose 2.30.0 或以上版本。环境文件中的值直接填写。 [Compose 环境文件格式](https://docs.docker.com/reference/compose-file/services/#format)
+Compose 默认拉取 `ghcr.io/eggleader-zhang/prod/home-hub-cloud:latest` 的 `linux/amd64` 镜像。建议使用 x86_64 Linux 部署。在仓库根目录复制 `.env.example` 并填入所需配置，至少设置 `HUB_MASTER_KEY`，并按用途填写管理密码、设备密钥和上报密钥。私有镜像需要先运行 `docker login ghcr.io`，使用对该镜像有读取权限的凭据。
+
+Compose 使用 `env_file` 的 `raw` 格式保留 bcrypt 哈希中的 `$`，需要 Docker Compose 2.30.0 或以上版本。环境文件中的值直接填写。 [Compose 环境文件格式](https://docs.docker.com/reference/compose-file/services/#format)
 
 ```sh
 cp .env.example .env
-docker compose -f deploy/docker-compose.yml up -d --build
+# 编辑 .env 后拉取并启动服务。
+docker compose -f deploy/docker-compose.yml pull
+docker compose -f deploy/docker-compose.yml up -d
+docker compose -f deploy/docker-compose.yml ps
 curl --fail http://127.0.0.1:8080/healthz
 ```
 
-Docker 构建先在 Node 24 Alpine 中使用锁文件安装并构建前端，再在 Go 1.26 Alpine 中编译内嵌静态文件的 `hub`，最后将二进制复制到 Alpine 3.21。运行镜像以 UID/GID 10001 启动，健康检查执行 `hub -healthcheck` 并检查本机 `/healthz` 是否返回 200。Compose 将 `hub-data` 卷挂载到 `/data`，将容器端口设为 `8080`，并使用 `unless-stopped` 重启策略。
+更新时重新执行 `pull` 和 `up -d`，并保留 `hub-data` 卷及原有 `HUB_MASTER_KEY`。Compose 将该卷挂载到 `/data`，在 `8080` 端口提供服务。打开 `http://localhost:8080/` 访问管理台。镜像以 UID/GID 10001 运行，健康检查调用 `hub -healthcheck` 请求本机 `/healthz`。
 
-也可以单独构建和运行镜像。
+本地开发可以按 Compose 文件中的注释启用 `build`，然后运行 `docker compose -f deploy/docker-compose.yml up -d --build`。也可以单独构建和运行镜像。Docker 构建使用 Node 24 Alpine 构建前端、Go 1.26 Alpine 编译 `hub`，并以 Alpine 3.21 作为运行镜像。
 
 ```sh
 docker build -f deploy/Dockerfile -t home-hub-cloud .
@@ -191,25 +196,84 @@ docker run -d --name home-hub-cloud --restart unless-stopped \
 - Caddy 按 `text/event-stream` 对设备端和管理端 SSE 逐帧刷新。配置时替换域名并配置 DNS。 [Caddy 配置示例](deploy/Caddyfile.example) · [流式代理说明](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming)
 - Nginx 对两个 SSE 路由关闭缓冲和缓存，并将读取超时设为 3600 秒。面向公网部署时，请为管理域名配置 HTTPS。 [Nginx 配置示例](deploy/nginx.conf.example)
 
+## Gitea Actions 发布
+
+在仓库中启用 Actions，配置标签为 `intel-build` 的 Runner，使其可运行 Docker、Buildx、Git、Bash、`flock`、`curl` 和 Python 3。Go 和 Node 检查在容器中执行。发布使用 Actions 内置令牌，仓库和组织的令牌权限需允许写入 Releases。 [Gitea 令牌权限](https://docs.gitea.com/usage/actions/token-permissions/)
+
+| 配置位置 | 名称 | 用途 |
+| --- | --- | --- |
+| Repository Variables | `GHCR_REGISTRY` | 可选的镜像仓库地址，默认 `ghcr.io` |
+| Secrets | `GHCR_USER` | 镜像仓库登录用户名 |
+| Secrets | `GHCR_TOKEN` | 允许推送镜像和 `buildcache` 的令牌 |
+
+- 推送到 `main` 会构建并推送镜像标签 `main-<提交 SHA>` 和 `latest`，并更新 Gitea 的 `latest` 滚动预发布。请通过发布说明中的提交链接查找当前二进制的对应源码。Gitea 依据 Git 标签生成源码归档。
+- 推送 `v*` Git 标签会发布同名镜像标签和正式 Release。手动运行工作流时可选择分支或标签，并通过 `release_tag` 为所选提交指定正式发布标签。已有标签需指向该提交，`latest` 保留给滚动预发布。`main` 上手动指定标签时会同时更新该分支的镜像标签。
+- `main` 的纯文档变更会跳过流水线。手动运行时，选择其他分支且留空 `release_tag` 会执行前端和 Go 检查。 [流水线配置](.gitea/workflows/cicd.yaml)
+
 ## 开发机代理
 
-### 编译与配置
+### 下载、校验和安装
+
+打开 Gitea Releases，下载与你的系统对应的二进制文件以及同一 Release 的 `SHA256SUMS.txt`，将两者放到同一目录。建议选用 `v*` 正式版本，`latest` 滚动预发布的代理版本号形如 `main-<提交 SHA>`。 [Gitea Releases](https://gitea.eggleader.site/eggleader/home-hub-cloud/releases)
+
+| 系统 | 文件 |
+| --- | --- |
+| macOS ARM64（Apple 芯片） | `vibe-agent-darwin-arm64` |
+| Linux x86_64 | `vibe-agent-linux-amd64` |
+| Windows x86_64 | `vibe-agent-windows-amd64.exe` |
+
+在下载目录中校验文件，再复制到长期保留的路径并检查版本。
+
+**macOS ARM64**
+
+```sh
+grep '  vibe-agent-darwin-arm64$' SHA256SUMS.txt | shasum -a 256 -c - &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 755 vibe-agent-darwin-arm64 "$HOME/.local/bin/vibe-agent" &&
+  "$HOME/.local/bin/vibe-agent" version
+```
+
+**Linux x86_64**
+
+```sh
+grep '  vibe-agent-linux-amd64$' SHA256SUMS.txt | sha256sum -c - &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 755 vibe-agent-linux-amd64 "$HOME/.local/bin/vibe-agent" &&
+  "$HOME/.local/bin/vibe-agent" version
+```
+
+**Windows x86_64（PowerShell）**
+
+```powershell
+$asset = 'vibe-agent-windows-amd64.exe'
+$lines = @(Get-Content SHA256SUMS.txt | Where-Object { $_ -match '  vibe-agent-windows-amd64\.exe$' })
+if ($lines.Count -ne 1 -or (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne ($lines[0] -split '\s+')[0]) {
+    throw 'SHA256 校验失败'
+}
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\vibe-agent'
+New-Item -ItemType Directory -Force $dir | Out-Null
+$agent = Join-Path $dir 'vibe-agent.exe'
+Copy-Item -LiteralPath $asset -Destination $agent
+& $agent version
+```
+
+如需从源码编译，可用 Go 1.26 或以上版本运行 `scripts/build_vibe_agents.sh <版本号>`，三个二进制和校验文件写入 `dist/release/`。当前平台的开发构建也可以使用下列命令。
 
 ```sh
 mkdir -p bin
 go build -o bin/vibe-agent ./cmd/vibe-agent
-mkdir -p "$HOME/.config/vibe-agent"
 ```
 
-在 `~/.config/vibe-agent/config.json` 中填写中转服务地址和上报密钥。统一服务使用 `HUB_INGEST_TOKEN`，独立中转使用 `VIBE_INGEST_TOKEN`，共用密钥部署使用 `VIBE_TOKEN`。
+### 配置并启动代理
+
+创建配置目录并写入 `config.json`。macOS 和 Linux 的文件路径为 `~/.config/vibe-agent/config.json`，Windows 为 `%USERPROFILE%\.config\vibe-agent\config.json`。填入中转服务地址和上报密钥。统一服务使用 `HUB_INGEST_TOKEN`，独立中转使用 `VIBE_INGEST_TOKEN`，共用密钥部署使用 `VIBE_TOKEN`。
 
 ```json
 {
   "relayUrl": "https://relay.example.com",
   "token": "填写上报密钥",
-  "deviceId": "macbook-pro",
-  "deviceName": "我的开发机",
-  "socketPath": "/tmp/vibe-agent.sock"
+  "deviceId": "dev-machine",
+  "deviceName": "我的开发机"
 }
 ```
 
@@ -221,23 +285,34 @@ mkdir -p "$HOME/.config/vibe-agent"
 | `token` | `VIBE_TOKEN` | `--token` | 空，启动代理时必填 |
 | `deviceId` | `VIBE_DEVICE_ID` | `--device-id` | 主机名生成的标识 |
 | `deviceName` | `VIBE_DEVICE_NAME` | `--device-name` | 主机名 |
-| `socketPath` | `VIBE_SOCKET_PATH` | `--socket` | `/tmp/vibe-agent.sock` |
+| `socketPath` | `VIBE_SOCKET_PATH` | `--socket` | macOS 和 Linux 为 `/tmp/vibe-agent.sock`，Windows 为 `%APPDATA%\vibe-agent\daemon.addr`，配置目录不可用时回退到系统临时目录 |
+
+macOS 和 Linux 使用权限为 `0600` 的 Unix Socket。Windows 仅监听 `127.0.0.1` 的随机端口，自动创建端点文件目录。`hook` 和 `status` 从该文件读取地址与本机鉴权令牌，请与 `daemon` 使用同一账户运行。
 
 ```sh
-./bin/vibe-agent daemon
+"$HOME/.local/bin/vibe-agent" daemon
 ```
 
-代理启动时上报，状态变化时立即上报，空闲时每 25 秒续期。网络故障写入日志，并在下一次心跳或状态变化时重试。会话按 Harness 和会话 ID 区分。`running` 连续 10 分钟没有新事件时回落为 `idle`，`idle` 连续 30 分钟没有新事件时清理。代理响应 `SIGINT` 和 `SIGTERM` 并清理自己的 Socket。
+Windows 在 PowerShell 中使用安装时的路径启动。
+
+```powershell
+$agent = Join-Path $env:LOCALAPPDATA 'Programs\vibe-agent\vibe-agent.exe'
+& $agent daemon
+```
+
+代理启动时上报，状态变化时立即上报，空闲时每 25 秒续期。网络故障写入日志，并在下一次心跳或状态变化时重试。会话按 Harness 和会话 ID 区分。`running` 连续 10 分钟没有新事件时回落为 `idle`，`idle` 连续 30 分钟没有新事件时清理。前台运行时可用 `Ctrl+C` 停止，代理会清理本机端点。
 
 ### 安装 Hook
 
 ```sh
-./bin/vibe-agent install --all
-./bin/vibe-agent install codex
-./bin/vibe-agent install antigravity
+"$HOME/.local/bin/vibe-agent" install --all
+"$HOME/.local/bin/vibe-agent" install codex
+"$HOME/.local/bin/vibe-agent" install antigravity
 ```
 
-可通过 `--codex-dir`、`--gemini-dir`、`--binary`、`--socket` 指定安装位置和连接参数。安装器原子写入 Hook 文件，重复运行会更新本项目的条目并保留其他配置。自定义 Socket 时，请让代理和安装命令使用相同路径。
+Windows 可在另一个 PowerShell 窗口运行 `& $agent install --all`，其中 `$agent` 指向已安装的 `vibe-agent.exe`。生成的 Hook 命令由 `cmd.exe /c` 执行，支持安装路径和端点路径中的空格。若宿主允许配置 Hook Shell，请选择 `cmd.exe`。路径中的 `%` 和 `!` 有环境变量展开语义，请使用其他路径。
+
+可通过 `--codex-dir`、`--gemini-dir`、`--binary`、`--socket` 指定安装位置和连接参数。重复运行会更新本项目的条目并保留其他 Hook。自定义本机端点时，请让 `daemon`、`install` 和 `status` 使用同一路径。
 
 - **Codex** 写入 `~/.codex/hooks.json`。`SessionStart` 和 `Stop` 设为空闲，`UserPromptSubmit`、`PreToolUse`、`PostToolUse` 设为运行，`SessionEnd` 移除会话。`PermissionRequest` 持续 1.5 秒后才会显示黄灯，期间同一会话的工具或终止事件会取消黄灯。安装器只读检查 `~/.codex/config.toml`，若需要启用，请在已有 `[features]` 表中添加 `hooks = true`，或创建该表。也可在 Codex 的 `/hooks` 中查看并信任新条目。[Codex Hook 说明](https://learn.chatgpt.com/docs/hooks)
 - **Antigravity** 写入 `~/.gemini/config/hooks.json` 的 `vibe-coding-light` 分组。安装的 `PreToolUse` 只匹配 `ask_question`，将会话设为等待并输出 `{"decision":"allow"}`。`allow` 将权限决策交给后续 Hook 或默认策略，工具仍可向用户提问。其他已注册事件输出 `{}`。`PreInvocation`、`PostToolUse` 和 `PostInvocation` 设为运行，`SessionStart` 设为空闲。`Stop` 在 `fullyIdle` 为 `true` 或缺省时设为空闲。`fullyIdle` 为 `false` 时保持运行，详情为空时显示「后台任务运行中」。[Antigravity Hook 说明](https://antigravity.google/docs/hooks/)
@@ -247,20 +322,18 @@ Hook 从标准输入读取 JSON，优先采用显式项目名，再尝试提取�
 ### 查看状态
 
 ```sh
-./bin/vibe-agent status
-./bin/vibe-agent status --json
-./bin/vibe-agent status --socket /tmp/vibe-agent.sock
+"$HOME/.local/bin/vibe-agent" status
+"$HOME/.local/bin/vibe-agent" status --json
 ```
 
-表格显示本机聚合状态、会话明细和最近一次成功上报的时间。JSON 输出沿用单设备快照的字段，并增加 `lastReportAt`，值为 `0` 时表示尚未成功上报。
+Windows 在 PowerShell 中使用 `& $agent status` 或 `& $agent status --json`。表格显示本机聚合状态、会话明细和最近一次成功上报的时间。JSON 输出沿用单设备快照的字段，并增加 `lastReportAt`，值为 `0` 时表示尚未成功上报。
 
 ### macOS 登录自启
 
-选择一个长期保留的二进制路径，从仓库根目录执行以下命令。请先准备代理配置，并创建日志目录。
+先将二进制安装到 `~/.local/bin/vibe-agent` 并准备代理配置，然后创建 LaunchAgent 配置和日志目录。
 
 ```sh
-mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/vibe-agent"
-install -m 755 bin/vibe-agent "$HOME/.local/bin/vibe-agent"
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/vibe-agent"
 "$HOME/.local/bin/vibe-agent" install --all
 
 label=com.vibe-coding-relay.agent

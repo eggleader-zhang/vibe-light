@@ -1,8 +1,11 @@
 services:
   hub:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
+    image: ghcr.io/eggleader-zhang/prod/home-hub-cloud:latest
+    platform: linux/amd64
+    # 本地构建时，注释 image 并取消下列 build 配置的注释。
+    # build:
+    #   context: ..
+    #   dockerfile: deploy/Dockerfile
     # 原样读取密钥和 bcrypt 哈希中的美元符号。
     env_file:
       - path: ../.env

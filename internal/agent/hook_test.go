@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
-	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -112,20 +109,11 @@ func TestHookDeadline(t *testing.T) {
 		}
 	})
 	t.Run("慢连接", func(t *testing.T) {
-		socket := filepath.Join(t.TempDir(), "s")
-		listener, err := net.Listen("unix", socket)
-		client := localClient(socket)
-		switch {
-		case errors.Is(err, os.ErrPermission):
-			_, client = startTestHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = io.Copy(io.Discard, r.Body)
-				<-r.Context().Done()
-			}))
-		case err != nil:
-			t.Fatal(err)
-		default:
-			defer listener.Close()
-		}
+		base, httpClient := startTestHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}))
+		client := &localClient{Client: httpClient, baseURL: base}
 		start := time.Now()
 		runHook(t.Context(), HookOptions{Harness: Codex, Event: stop}, strings.NewReader(`{"session_id":"slow"}`), io.Discard,
 			func(ctx context.Context, event Event) { sendHook(ctx, client, event) })

@@ -35,25 +35,23 @@ func TestDaemonRelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var listener net.Listener
-	localHTTPClient := localClient(config.SocketPath)
-	unix, cleanup, err := listenUnix(config.SocketPath)
+	var localHTTPClient *localClient
+	listener, err := listenLocal(config.SocketPath)
 	switch {
 	case errors.Is(err, os.ErrPermission):
-		t.Log("执行环境禁止绑定 Unix Socket，改用内存连接验证代理 HTTP 链路")
-		listener, localHTTPClient = testhttp.Pipe()
-		cleanup = func() {}
+		t.Log("执行环境禁止绑定本机端点，改用内存连接验证代理 HTTP 链路")
+		pipe, client := testhttp.Pipe()
+		listener = &localListener{Listener: pipe}
+		localHTTPClient = &localClient{Client: client, baseURL: "http://vibe-agent"}
+		defer localHTTPClient.CloseIdleConnections()
 	case err != nil:
 		t.Fatal(err)
-	default:
-		listener = unix
 	}
-	defer localHTTPClient.CloseIdleConnections()
+	defer listener.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
 		err := d.serve(ctx, listener, remoteClient)
-		cleanup()
 		done <- err
 		close(done)
 	}()
@@ -71,7 +69,11 @@ func TestDaemonRelay(t *testing.T) {
 
 	local := func(counts model.Counts) StatusSnapshot {
 		return await(t, func() (StatusSnapshot, bool) {
-			status, err := queryStatus(ctx, localHTTPClient)
+			if localHTTPClient != nil {
+				status, err := queryStatus(ctx, localHTTPClient)
+				return status, err == nil && status.Counts == counts && status.LastReportAt > 0
+			}
+			status, err := QueryStatus(ctx, config.SocketPath)
 			return status, err == nil && status.Counts == counts && status.LastReportAt > 0
 		})
 	}
@@ -84,9 +86,14 @@ func TestDaemonRelay(t *testing.T) {
 	hook := func(harness, event, payload, want string) {
 		t.Helper()
 		var output bytes.Buffer
-		runHook(ctx, HookOptions{Harness: harness, Event: event}, strings.NewReader(payload), &output, func(ctx context.Context, event Event) {
-			sendHook(ctx, localHTTPClient, event)
-		})
+		options := HookOptions{Harness: harness, Event: event, SocketPath: config.SocketPath}
+		if localHTTPClient == nil {
+			RunHook(ctx, options, strings.NewReader(payload), &output)
+		} else {
+			runHook(ctx, options, strings.NewReader(payload), &output, func(ctx context.Context, event Event) {
+				sendHook(ctx, localHTTPClient, event)
+			})
+		}
 		if output.String() != want {
 			t.Fatalf("%s %s 输出 %q，期望 %q", harness, event, output.String(), want)
 		}
@@ -156,7 +163,7 @@ func TestDaemonRelay(t *testing.T) {
 		t.Fatal("本机代理未能及时退出")
 	}
 	if _, err := os.Lstat(config.SocketPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("退出后 Socket 未清理，错误 %v", err)
+		t.Fatalf("退出后本机端点未清理，错误 %v", err)
 	}
 }
 

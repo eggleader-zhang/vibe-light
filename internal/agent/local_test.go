@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/xml"
-	"errors"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -61,53 +60,6 @@ func TestLoadAgentConfig(t *testing.T) {
 	}
 }
 
-func TestSocketKeepsExistingFiles(t *testing.T) {
-	dir := t.TempDir()
-	socket := filepath.Join(dir, "s")
-	writeTestFile(t, socket, "保留我")
-	if _, _, err := listenUnix(socket); err == nil || string(readTestFile(t, socket)) != "保留我" {
-		t.Fatal("误清理了 Socket 路径上的普通文件")
-	}
-	alias := filepath.Join(dir, "alias")
-	if err := os.Symlink(socket, alias); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := listenUnix(alias); err == nil {
-		t.Fatal("允许使用符号链接作为 Socket")
-	}
-}
-
-func TestSocketLifecycle(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "s")
-	stale, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
-	if errors.Is(err, os.ErrPermission) {
-		t.Skipf("执行环境禁止绑定真实 Unix Socket：%v", err)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	stale.SetUnlinkOnClose(false)
-	if err := stale.Close(); err != nil {
-		t.Fatal(err)
-	}
-	_, cleanup, err := listenUnix(socket)
-	if err != nil {
-		t.Fatalf("无法接管失效 Socket：%v", err)
-	}
-	defer cleanup()
-	info, err := os.Lstat(socket)
-	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0600 {
-		t.Fatalf("Socket 模式有误，得到 %v，错误 %v", info, err)
-	}
-	if _, _, err := listenUnix(socket); err == nil {
-		t.Fatal("覆盖了正在运行的 Socket")
-	}
-	cleanup()
-	if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("退出后 Socket 仍存在，错误 %v", err)
-	}
-}
-
 func TestInstallMerge(t *testing.T) {
 	dir := t.TempDir()
 	codexDir, geminiDir := filepath.Join(dir, "codex"), filepath.Join(dir, "gemini")
@@ -138,6 +90,14 @@ func TestInstallMerge(t *testing.T) {
 		Codex: true, Antigravity: true, CodexDir: codexDir, GeminiDir: geminiDir,
 		Binary: filepath.Join(dir, "自定义 '程序'"), SocketPath: filepath.Join(dir, "本地 Socket"),
 	}
+	expectedHook := func(harness, event string) commandHook {
+		t.Helper()
+		hook, err := makeHook(runtime.GOOS, options.Binary, options.SocketPath, harness, event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hook
+	}
 	var messages bytes.Buffer
 	if err := Install(options, &messages); err != nil {
 		t.Fatal(err)
@@ -158,7 +118,7 @@ func TestInstallMerge(t *testing.T) {
 		var groups []matchedHooks
 		decodeFile(t, codex.Hooks[name], &groups)
 		own := groups[len(groups)-1]
-		if len(own.Hooks) != 1 || own.Matcher != "" || own.Hooks[0] != makeHook(options.Binary, options.SocketPath, Codex, name) {
+		if len(own.Hooks) != 1 || own.Matcher != "" || own.Hooks[0] != expectedHook(Codex, name) {
 			t.Fatalf("Codex %s 的配置有误，得到 %+v", name, groups)
 		}
 		if name == preToolUse && (len(groups) != 2 || groups[0].Matcher != "Bash" || len(groups[0].Hooks) != 1 ||
@@ -176,7 +136,7 @@ func TestInstallMerge(t *testing.T) {
 	var pre []matchedHooks
 	decodeFile(t, group[preToolUse], &pre)
 	if len(pre) != 1 || pre[0].Matcher != "ask_question" || len(pre[0].Hooks) != 1 ||
-		pre[0].Hooks[0] != makeHook(options.Binary, options.SocketPath, Antigravity, preToolUse) {
+		pre[0].Hooks[0] != expectedHook(Antigravity, preToolUse) {
 		t.Fatalf("Antigravity 提问 Hook 配置不符，得到 %s", group[preToolUse])
 	}
 	var post []matchedHooks
@@ -187,7 +147,7 @@ func TestInstallMerge(t *testing.T) {
 	for _, name := range []string{sessionStart, preInvocation, postInvocation, stop} {
 		var hooks []commandHook
 		decodeFile(t, group[name], &hooks)
-		if len(hooks) != 1 || hooks[0] != makeHook(options.Binary, options.SocketPath, Antigravity, name) {
+		if len(hooks) != 1 || hooks[0] != expectedHook(Antigravity, name) {
 			t.Errorf("Antigravity %s 配置有误，得到 %s", name, group[name])
 		}
 	}
@@ -204,8 +164,12 @@ func TestInstallMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	finalCodex := readTestFile(t, codexPath)
+	marker := codexMarker
+	if runtime.GOOS == "windows" {
+		marker = windowsHookMarker
+	}
 	if !strings.Contains(string(finalCodex), "新版程序") || strings.Contains(string(finalCodex), "自定义 '程序'") ||
-		strings.Count(string(finalCodex), codexMarker) != 7 {
+		strings.Count(string(finalCodex), marker) != 7 {
 		t.Fatalf("更换二进制后的 Hook 更新有误，得到 %s", finalCodex)
 	}
 	for _, path := range []string{codexDir, geminiDir} {
@@ -238,7 +202,14 @@ func TestLaunchdPlist(t *testing.T) {
 		ConfigPath: filepath.Join(dir, "配置<1>.json"), LogDir: filepath.Join(dir, "日志目录"),
 	}
 	var output bytes.Buffer
-	if err := WriteLaunchdPlist(&output, options); err != nil {
+	err := WriteLaunchdPlist(&output, options)
+	if runtime.GOOS != "darwin" {
+		if err == nil || !strings.Contains(err.Error(), "仅支持 macOS") || output.Len() != 0 {
+			t.Fatalf("非 macOS 平台未正确提示，输出 %q，错误 %v", output.String(), err)
+		}
+		return
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	var result struct {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"text/template"
 )
@@ -51,6 +52,9 @@ var plistTemplate = template.Must(template.New("launchd").Funcs(template.FuncMap
 `))
 
 func WriteLaunchdPlist(output io.Writer, options LaunchdOptions) error {
+	if runtime.GOOS != "darwin" {
+		return fmt.Errorf("launchd-plist 仅支持 macOS")
+	}
 	if options.Label == "" {
 		options.Label = DefaultLaunchdLabel
 	}

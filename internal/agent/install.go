@@ -10,12 +10,22 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
-const codexMarker = " # 由 vibe-agent 管理"
+const (
+	codexMarker       = " # 由 vibe-agent 管理"
+	windowsHookMarker = " --vibe-agent-managed"
+	posixQuotedPath   = `'(?:[^']|'\\'')*'`
+)
 
-var legacyCodexHook = regexp.MustCompile(`^\s*(?:vibe-agent|[^\s'"]*/vibe-agent|'(?:[^']*/)?vibe-agent'|"(?:[^"]*/)?vibe-agent")\s+hook\s`)
+var (
+	windowsManagedHook = regexp.MustCompile(`^"[^"\x00-\x1f]+" hook --harness (codex|antigravity) --event ([A-Za-z]+)` + windowsHookMarker + ` --socket "[^"\x00-\x1f]+"$`)
+	legacyAntigravity  = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness antigravity --event ([A-Za-z]+) --socket ` + posixQuotedPath + `$`)
+	legacyCodexHook    = regexp.MustCompile(`^(?:vibe-agent|[^\s'";&|<>()$\x60]+/vibe-agent|'(?:[^']*/)?vibe-agent'|"(?:[^"$\x60]*/)?vibe-agent")` +
+		`[ \t]+hook[ \t]+--harness[ \t]+codex(?:[ \t]+--event[ \t]+([A-Za-z]+))?(?:[ \t]+--socket[ \t]+` + posixQuotedPath + `)?$`)
+)
 
 type InstallOptions struct {
 	Codex       bool
@@ -65,7 +75,7 @@ func Install(options InstallOptions, output io.Writer) error {
 	if options.Codex {
 		path := filepath.Join(options.CodexDir, "hooks.json")
 		if err := updateHooks(path, func(root map[string]json.RawMessage) error {
-			return mergeCodex(root, binary, socket)
+			return mergeCodex(root, runtime.GOOS, binary, socket)
 		}); err != nil {
 			return fmt.Errorf("安装 Codex Hook 失败：%w", err)
 		}
@@ -82,7 +92,7 @@ func Install(options InstallOptions, output io.Writer) error {
 	if options.Antigravity {
 		path := filepath.Join(options.GeminiDir, "hooks.json")
 		if err := updateHooks(path, func(root map[string]json.RawMessage) error {
-			return mergeAntigravity(root, binary, socket)
+			return mergeAntigravity(root, runtime.GOOS, binary, socket)
 		}); err != nil {
 			return fmt.Errorf("安装 Antigravity Hook 失败：%w", err)
 		}
@@ -104,19 +114,61 @@ func binaryPath(explicit string) (string, error) {
 	return filepath.Abs(explicit)
 }
 
-func makeHook(binary, socket, harness, event string) commandHook {
-	command := shellQuote(binary) + " hook --harness " + harness + " --event " + event + " --socket " + shellQuote(socket)
+func makeHook(goos, binary, socket, harness, event string) (commandHook, error) {
+	command, err := buildHookCommandForOS(goos, binary, socket, harness, event)
+	return commandHook{Type: "command", Command: command, Timeout: 2}, err
+}
+
+func buildHookCommandForOS(goos, binary, socket, harness, event string) (string, error) {
+	args := " hook --harness " + harness + " --event " + event
+	if goos == "windows" {
+		program, err := quoteWindowsHookPath(binary)
+		if err != nil {
+			return "", err
+		}
+		endpoint, err := quoteWindowsHookPath(socket)
+		if err != nil {
+			return "", err
+		}
+		return program + args + windowsHookMarker + " --socket " + endpoint, nil
+	}
+	command := shellQuote(binary) + args + " --socket " + shellQuote(socket)
 	if harness == Codex {
 		command += codexMarker
 	}
-	return commandHook{Type: "command", Command: command, Timeout: 2}
+	return command, nil
+}
+
+func quoteWindowsHookPath(path string) (string, error) {
+	// Windows 文件名不能包含双引号或控制字符。cmd 还可能展开百分号和感叹号。
+	if path == "" || strings.ContainsAny(path, `"%!`) || strings.IndexFunc(path, func(r rune) bool { return r < 32 }) >= 0 {
+		return "", fmt.Errorf("路径 %q 无法作为 Windows cmd Hook 的字面参数", path)
+	}
+	trailing := len(path) - len(strings.TrimRight(path, `\`))
+	return `"` + path + strings.Repeat(`\`, trailing) + `"`, nil
 }
 
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
-func mergeCodex(root map[string]json.RawMessage, binary, socket string) error {
+func isManagedHookCommand(command, harness, event string) bool {
+	command = strings.TrimSpace(command)
+	if match := windowsManagedHook.FindStringSubmatch(command); match != nil {
+		return match[1] == harness && match[2] == event
+	}
+	if harness == Codex {
+		if strings.HasSuffix(command, codexMarker) {
+			return true
+		}
+		match := legacyCodexHook.FindStringSubmatch(command)
+		return match != nil && (match[1] == "" || match[1] == event)
+	}
+	match := legacyAntigravity.FindStringSubmatch(command)
+	return match != nil && match[1] == event
+}
+
+func mergeCodex(root map[string]json.RawMessage, goos, binary, socket string) error {
 	events := make(map[string]json.RawMessage)
 	if existing, found := root["hooks"]; found {
 		if err := json.Unmarshal(existing, &events); err != nil || events == nil {
@@ -124,15 +176,15 @@ func mergeCodex(root map[string]json.RawMessage, binary, socket string) error {
 		}
 	}
 	for _, name := range []string{sessionStart, preToolUse, postToolUse, permissionRequest, userPromptSubmit, stop, sessionEnd} {
-		groups, err := keepOtherCodexHooks(events[name])
+		groups, err := keepOtherMatchedHooks(events[name], Codex, name)
 		if err != nil {
 			return fmt.Errorf("Codex %s Hook 配置无效：%w", name, err)
 		}
-		own, err := json.Marshal(matchedHooks{Hooks: []commandHook{makeHook(binary, socket, Codex, name)}})
+		hook, err := makeHook(goos, binary, socket, Codex, name)
 		if err != nil {
 			return err
 		}
-		encoded, err := json.Marshal(append(groups, own))
+		encoded, err := appendMatchedHook(groups, "", hook)
 		if err != nil {
 			return err
 		}
@@ -145,7 +197,15 @@ func mergeCodex(root map[string]json.RawMessage, binary, socket string) error {
 	return err
 }
 
-func keepOtherCodexHooks(data json.RawMessage) ([]json.RawMessage, error) {
+func appendMatchedHook(groups []json.RawMessage, matcher string, hook commandHook) ([]byte, error) {
+	own, err := json.Marshal(matchedHooks{Matcher: matcher, Hooks: []commandHook{hook}})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(append(groups, own))
+}
+
+func keepOtherMatchedHooks(data json.RawMessage, harness, event string) ([]json.RawMessage, error) {
 	var groups []json.RawMessage
 	if data != nil {
 		if err := json.Unmarshal(data, &groups); err != nil {
@@ -166,15 +226,7 @@ func keepOtherCodexHooks(data json.RawMessage) ([]json.RawMessage, error) {
 		if err := json.Unmarshal(group["hooks"], &hooks); err != nil {
 			return nil, err
 		}
-		other := hooks[:0]
-		for _, item := range hooks {
-			var hook commandHook
-			if err := json.Unmarshal(item, &hook); err == nil &&
-				(strings.HasSuffix(hook.Command, codexMarker) || legacyCodexHook.MatchString(hook.Command)) {
-				continue
-			}
-			other = append(other, item)
-		}
+		other := keepOtherHooks(hooks, harness, event)
 		if len(other) == len(hooks) {
 			kept = append(kept, rawGroup)
 			continue
@@ -200,18 +252,62 @@ func keepOtherCodexHooks(data json.RawMessage) ([]json.RawMessage, error) {
 	return kept, nil
 }
 
-func mergeAntigravity(root map[string]json.RawMessage, binary, socket string) error {
-	hook := func(event string) []commandHook {
-		return []commandHook{makeHook(binary, socket, Antigravity, event)}
+func keepOtherHooks(hooks []json.RawMessage, harness, event string) []json.RawMessage {
+	other := hooks[:0]
+	for _, item := range hooks {
+		var hook commandHook
+		if err := json.Unmarshal(item, &hook); err == nil && (hook.Type == "command" || hook.Type == "") &&
+			isManagedHookCommand(hook.Command, harness, event) {
+			continue
+		}
+		other = append(other, item)
 	}
-	group := map[string]any{
-		"enabled":      true,
-		sessionStart:   hook(sessionStart),
-		preInvocation:  hook(preInvocation),
-		postInvocation: hook(postInvocation),
-		stop:           hook(stop),
-		preToolUse:     []matchedHooks{{Matcher: askQuestion, Hooks: hook(preToolUse)}},
-		postToolUse:    []matchedHooks{{Matcher: ".*", Hooks: hook(postToolUse)}},
+	return other
+}
+
+func mergeAntigravity(root map[string]json.RawMessage, goos, binary, socket string) error {
+	group := make(map[string]json.RawMessage)
+	if existing, found := root["vibe-coding-light"]; found {
+		if err := json.Unmarshal(existing, &group); err != nil || group == nil {
+			return fmt.Errorf("Antigravity vibe-coding-light 分组必须是 JSON 对象")
+		}
+	}
+	group["enabled"] = json.RawMessage("true")
+	for _, entry := range []struct{ event, matcher string }{
+		{sessionStart, ""}, {preInvocation, ""}, {postInvocation, ""}, {stop, ""},
+		{preToolUse, askQuestion}, {postToolUse, ".*"},
+	} {
+		hook, err := makeHook(goos, binary, socket, Antigravity, entry.event)
+		if err != nil {
+			return err
+		}
+		var encoded []byte
+		if entry.matcher != "" {
+			groups, err := keepOtherMatchedHooks(group[entry.event], Antigravity, entry.event)
+			if err != nil {
+				return fmt.Errorf("Antigravity %s Hook 配置无效：%w", entry.event, err)
+			}
+			encoded, err = appendMatchedHook(groups, entry.matcher, hook)
+			if err != nil {
+				return err
+			}
+		} else {
+			var hooks []json.RawMessage
+			if existing, found := group[entry.event]; found {
+				if err := json.Unmarshal(existing, &hooks); err != nil {
+					return fmt.Errorf("Antigravity %s Hook 配置无效：%w", entry.event, err)
+				}
+			}
+			own, err := json.Marshal(hook)
+			if err != nil {
+				return err
+			}
+			encoded, err = json.Marshal(append(keepOtherHooks(hooks, Antigravity, entry.event), own))
+			if err != nil {
+				return err
+			}
+		}
+		group[entry.event] = encoded
 	}
 	encoded, err := json.Marshal(group)
 	if err == nil {

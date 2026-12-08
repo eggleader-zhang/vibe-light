@@ -1,0 +1,7 @@
+# 在共享 Runner 上保留依赖缓存，并限制 BuildKit 的磁盘占用和并行度。
+[worker.oci]
+  gc = true
+  max-parallelism = 4
+  reservedSpace = "2GB"
+  maxUsedSpace = "12GB"
+  minFreeSpace = "20GB"

@@ -16,6 +16,8 @@ import (
 	"home-hub-cloud/internal/agent"
 )
 
+var version = "dev"
+
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, err)
@@ -26,11 +28,15 @@ func main() {
 func run(args []string, input io.Reader, output, stderr io.Writer) error {
 	root := flags("vibe-agent", stderr)
 	configPath := root.String("config", "", "代理配置文件路径")
+	showVersion := root.Bool("version", false, "输出版本号")
 	root.Usage = func() { usage(stderr) }
 	if err := root.Parse(args); err != nil {
 		return err
 	}
 	args = root.Args()
+	if *showVersion {
+		return printVersion(args, output)
+	}
 	if len(args) == 0 {
 		usage(output)
 		return nil
@@ -49,9 +55,19 @@ func run(args []string, input io.Reader, output, stderr io.Writer) error {
 		return runStatus(args, *configPath, output, stderr)
 	case "launchd-plist":
 		return runPlist(args, *configPath, output, stderr)
+	case "version":
+		return printVersion(args, output)
 	default:
 		return fmt.Errorf("未知子命令 %q，请运行 vibe-agent --help", command)
 	}
+}
+
+func printVersion(args []string, output io.Writer) error {
+	if len(args) != 0 {
+		return fmt.Errorf("version 不接受额外参数")
+	}
+	_, err := fmt.Fprintln(output, version)
+	return err
 }
 
 func runDaemon(args []string, configPath string, stderr io.Writer) error {
@@ -61,7 +77,7 @@ func runDaemon(args []string, configPath string, stderr io.Writer) error {
 	set.String("token", "", "中转服务上报密钥")
 	set.String("device-id", "", "设备标识")
 	set.String("device-name", "", "设备显示名称")
-	set.String("socket", "", "Unix Socket 路径")
+	set.String("socket", "", "本机端点路径")
 	if err := parseFlags(set, args); err != nil {
 		return err
 	}
@@ -92,7 +108,8 @@ func runHook(args []string, configPath string, input io.Reader, output io.Writer
 	set.StringVar(&options.ConfigPath, "config", configPath, "代理配置文件路径")
 	set.StringVar(&options.Harness, "harness", "", "Hook 来源")
 	set.StringVar(&options.Event, "event", "", "Hook 事件名")
-	set.StringVar(&options.SocketPath, "socket", "", "Unix Socket 路径")
+	set.StringVar(&options.SocketPath, "socket", "", "本机端点路径")
+	set.Bool("vibe-agent-managed", false, "标识安装器生成的 Hook")
 	if err := parseFlags(set, args); err != nil {
 		input = strings.NewReader("")
 	}
@@ -106,7 +123,7 @@ func runInstall(args []string, configPath string, output, stderr io.Writer) erro
 	set.StringVar(&options.CodexDir, "codex-dir", "", "Codex 配置目录")
 	set.StringVar(&options.GeminiDir, "gemini-dir", "", "Antigravity 配置目录")
 	set.StringVar(&options.Binary, "binary", "", "Hook 使用的 vibe-agent 路径")
-	set.StringVar(&options.SocketPath, "socket", "", "Unix Socket 路径")
+	set.StringVar(&options.SocketPath, "socket", "", "本机端点路径")
 	set.StringVar(&options.ConfigPath, "config", configPath, "代理配置文件路径")
 	// 分段解析，让安装目标和选项可以交错书写。
 	for len(args) > 0 {
@@ -135,7 +152,7 @@ func runInstall(args []string, configPath string, output, stderr io.Writer) erro
 func runStatus(args []string, configPath string, output, stderr io.Writer) error {
 	set := flags("status", stderr)
 	set.StringVar(&configPath, "config", configPath, "代理配置文件路径")
-	socket := set.String("socket", "", "Unix Socket 路径")
+	socket := set.String("socket", "", "本机端点路径")
 	asJSON := set.Bool("json", false, "输出 JSON")
 	if err := parseFlags(set, args); err != nil {
 		return err
@@ -193,5 +210,6 @@ func usage(output io.Writer) {
   hook           转发 Harness Hook 事件
   install        安装 codex、antigravity 或 --all
   status         查询本机代理状态
-  launchd-plist  输出 macOS LaunchAgent 配置`)
+  launchd-plist  输出 macOS LaunchAgent 配置
+  version        输出版本号，也可使用 --version 或 -version`)
 }

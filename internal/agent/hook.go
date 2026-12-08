@@ -73,8 +73,12 @@ type hookPayload struct {
 
 func RunHook(parent context.Context, options HookOptions, input io.Reader, output io.Writer) {
 	runHook(parent, options, input, output, func(ctx context.Context, event Event) {
-		if socket, err := ResolveSocket(options.ConfigPath, options.SocketPath); err == nil {
-			sendHook(ctx, localClient(socket), event)
+		socket, err := ResolveSocket(options.ConfigPath, options.SocketPath)
+		if err != nil {
+			return
+		}
+		if client, err := openLocalClient(socket); err == nil {
+			sendHook(ctx, client, event)
 		}
 	})
 }
@@ -119,12 +123,12 @@ func runHook(parent context.Context, options HookOptions, input io.Reader, outpu
 	}
 }
 
-func sendHook(ctx context.Context, client *http.Client, event Event) {
+func sendHook(ctx context.Context, client *localClient, event Event) {
 	data, err := json.Marshal(event)
 	if err != nil {
 		return
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, localBaseURL+"/events", bytes.NewReader(data))
+	request, err := client.newRequest(ctx, http.MethodPost, "/events", bytes.NewReader(data))
 	if err != nil {
 		return
 	}

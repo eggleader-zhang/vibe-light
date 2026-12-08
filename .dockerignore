@@ -5,6 +5,7 @@
 .env.*
 .check
 bin
+/dist
 hub
 web/node_modules
 web/*.tsbuildinfo

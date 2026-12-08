@@ -41,11 +41,11 @@ func RunDaemon(ctx context.Context, config Config, logger *log.Logger) error {
 	if err != nil {
 		return err
 	}
-	listener, cleanup, err := listenUnix(socket)
+	listener, err := listenLocal(socket)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
+	defer listener.Close()
 	client := &http.Client{
 		Timeout:   5 * time.Second,
 		Transport: http.DefaultTransport.(*http.Transport).Clone(),
@@ -79,14 +79,14 @@ func newDaemon(config Config, logger *log.Logger) (*daemon, error) {
 	}, nil
 }
 
-func (d *daemon) serve(ctx context.Context, listener net.Listener, client *http.Client) error {
+func (d *daemon) serve(ctx context.Context, listener *localListener, client *http.Client) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /events", d.receiveEvent)
 	mux.HandleFunc("GET /status", d.receiveStatus)
 	server := &http.Server{
-		Handler:           mux,
+		Handler:           listener.handler(mux),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 2 * time.Second,
 		ReadTimeout:       2 * time.Second,

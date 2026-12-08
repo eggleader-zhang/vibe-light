@@ -12,8 +12,6 @@ import (
 	"home-hub-cloud/internal/model"
 )
 
-const DefaultSocket = "/tmp/vibe-agent.sock"
-
 type Config struct {
 	RelayURL   string `json:"relayUrl"`
 	Token      string `json:"token"`
@@ -38,7 +36,7 @@ func DefaultConfig() Config {
 	if id == "" {
 		id = "dev-machine"
 	}
-	return Config{RelayURL: "http://127.0.0.1:8080", DeviceID: id, DeviceName: name, SocketPath: DefaultSocket}
+	return Config{RelayURL: "http://127.0.0.1:8080", DeviceID: id, DeviceName: name, SocketPath: defaultSocketPath()}
 }
 
 // ConfigPath 返回配置路径和是否由用户显式指定。
@@ -90,7 +88,7 @@ func loadConfig(path string, required bool, config Config, lookup func(string) (
 	return config, nil
 }
 
-// ResolveSocket 供单次查询和 Hook 使用。显式套接字路径可直接使用。
+// ResolveSocket 返回查询和 Hook 使用的本机端点路径。
 func ResolveSocket(configPath, override string) (string, error) {
 	if override != "" {
 		return absoluteSocket(override)
@@ -107,7 +105,7 @@ func ResolveSocket(configPath, override string) (string, error) {
 
 func absoluteSocket(path string) (string, error) {
 	if path == "" {
-		return "", fmt.Errorf("Unix Socket 路径不能为空")
+		return "", fmt.Errorf("本机端点路径不能为空")
 	}
 	return filepath.Abs(path)
 }

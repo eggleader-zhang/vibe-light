@@ -18,13 +18,17 @@ type StatusSnapshot struct {
 }
 
 func QueryStatus(parent context.Context, socket string) (StatusSnapshot, error) {
-	return queryStatus(parent, localClient(socket))
+	client, err := openLocalClient(socket)
+	if err != nil {
+		return StatusSnapshot{}, err
+	}
+	return queryStatus(parent, client)
 }
 
-func queryStatus(parent context.Context, client *http.Client) (StatusSnapshot, error) {
+func queryStatus(parent context.Context, client *localClient) (StatusSnapshot, error) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, localBaseURL+"/status", nil)
+	request, err := client.newRequest(ctx, http.MethodGet, "/status", nil)
 	if err != nil {
 		return StatusSnapshot{}, err
 	}

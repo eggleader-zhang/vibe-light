@@ -1,6 +1,7 @@
 # 本地密钥、构建和验证产物
 .env
 bin/
+/dist/
 .check/
 *.test
 *.sock

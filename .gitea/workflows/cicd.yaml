@@ -1,0 +1,206 @@
+name: Home Hub Cloud CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'plans/**'
+      - 'LICENSE'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '手工指定正式发布标签，留空时按所选分支或标签的规则发布'
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+# 同一发布标签串行更新，避免重复删除或上传同名附件。
+concurrency:
+  group: home-hub-cloud-${{ github.event.inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ${{ vars.GHCR_REGISTRY || 'ghcr.io' }}
+  IMAGE_NAMESPACE: eggleader-zhang/prod
+  IMAGE_NAME: home-hub-cloud
+  BUILDER_NAME: home-hub-cloud-ci
+  HTTP_PROXY: http://172.20.1.1:7890
+  HTTPS_PROXY: http://172.20.1.1:7890
+  NO_PROXY: localhost,127.0.0.1,::1,gitea.eggleader.site,.eggleader.site,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16
+
+jobs:
+  build:
+    runs-on: intel-build
+    steps:
+      - name: 从 Gitea 检出并确定发布版本
+        id: checkout
+        shell: bash
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+          DISPATCH_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          cd "${GITHUB_WORKSPACE:?}"
+          umask 077
+          askpass="$(mktemp)"
+          trap 'rm -f "${askpass}"' EXIT
+          cat > "${askpass}" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *) printf '%s\n' "$CHECKOUT_TOKEN" ;;
+          esac
+          SH
+          chmod 700 "${askpass}"
+          export GIT_ASKPASS="${askpass}" GIT_TERMINAL_PROMPT=0
+          git init -q
+          git remote remove origin 2>/dev/null || true
+          git remote add origin "${GITHUB_SERVER_URL%/}/${GITHUB_REPOSITORY}.git"
+          for attempt in 1 2 3; do
+            if git -c credential.helper= fetch --no-tags --depth=2 origin "${GITHUB_SHA}"; then
+              break
+            fi
+            if git -c credential.helper= fetch --no-tags --depth=2 origin "${GITHUB_REF}" &&
+               git cat-file -e "${GITHUB_SHA}^{commit}"; then
+              break
+            fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep "$attempt"
+          done
+          git checkout --force --detach "${GITHUB_SHA}"
+          git clean -ffdx
+
+          sha="$(git rev-parse HEAD)"
+          tag=
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -n "$DISPATCH_RELEASE_TAG" ]]; then
+            tag="$DISPATCH_RELEASE_TAG"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+          fi
+          if [[ -n "$tag" ]]; then
+            if [[ "$tag" == [Ll][Aa][Tt][Ee][Ss][Tt] || ! "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] ||
+               ! git check-ref-format "refs/tags/$tag"; then
+              printf '发布标签须同时符合 Git 和 Docker 标签格式，latest 保留给滚动预发布。\n' >&2
+              exit 1
+            fi
+            # 手工选择已有标签时，校验轻量或附注标签指向本次检出的提交。
+            if [[ "$tag" == "$DISPATCH_RELEASE_TAG" && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              refs="$(git -c credential.helper= ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+              tagged_sha="$(awk 'NR == 1 || $2 ~ /\^\{\}$/ { sha = $1 } END { print sha }' <<< "$refs")"
+              if [[ -n "$tagged_sha" && "$tagged_sha" != "$sha" ]]; then
+                printf '标签 %s 指向 %s，请选择该标签对应的引用运行流水线。\n' "$tag" "$tagged_sha" >&2
+                exit 1
+              fi
+            fi
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/main || -n "$tag" ]]; then
+            printf 'publish=true\n' >> "$GITHUB_OUTPUT"
+            printf 'BUILD_SHA=%s\nRELEASE_TAG=%s\nVERSION=%s\n' "$sha" "$tag" "${tag:-main-$sha}" >> "$GITHUB_ENV"
+          fi
+
+      - name: 检查并构建前端
+        shell: bash
+        run: |
+          set -euo pipefail
+          git archive --format=tar HEAD | docker run --rm -i --network host \
+            --env HTTP_PROXY --env HTTPS_PROXY --env NO_PROXY \
+            --mount type=volume,source=home-hub-cloud-npm-cache,target=/root/.npm \
+            --workdir /workspace node:24-alpine \
+            sh -ec 'tar -xf -; cd web; npm ci && npm run build'
+
+      - name: 检查 Go、执行竞态测试并编译 Windows 测试
+        shell: bash
+        run: |
+          set -euo pipefail
+          git archive --format=tar HEAD | docker run --rm -i --network host \
+            --env HTTP_PROXY --env HTTPS_PROXY --env NO_PROXY \
+            --env GOCACHE=/root/.cache/go-build \
+            --mount type=volume,source=home-hub-cloud-go-mod,target=/go/pkg/mod \
+            --mount type=volume,source=home-hub-cloud-go-build,target=/root/.cache/go-build \
+            --workdir /workspace golang:1.26-bookworm bash -ec '
+              tar -xf -
+              CGO_ENABLED=1 go vet ./...
+              CGO_ENABLED=1 go test -race -count=1 ./...
+              GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/agent
+            '
+
+      - name: 交叉编译三个平台代理
+        if: steps.checkout.outputs.publish == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          git archive --format=tar HEAD | docker run --rm -i --network host \
+            --env HTTP_PROXY --env HTTPS_PROXY --env NO_PROXY --env VERSION \
+            --env GOCACHE=/root/.cache/go-build \
+            --mount type=volume,source=home-hub-cloud-go-mod,target=/go/pkg/mod \
+            --mount type=volume,source=home-hub-cloud-go-build,target=/root/.cache/go-build \
+            --workdir /workspace golang:1.26-bookworm bash -ec '
+              tar -xf -
+              scripts/build_vibe_agents.sh "$VERSION" >&2
+              tar -C dist/release -cf - .
+            ' | tar -C dist/release -xf -
+
+      - name: 构建并推送 linux/amd64 镜像
+        if: steps.checkout.outputs.publish == 'true'
+        shell: bash
+        env:
+          REGISTRY_USER: ${{ secrets.GHCR_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          set -euo pipefail
+          clean_registry="${REGISTRY#http://}"
+          clean_registry="${clean_registry#https://}"
+          clean_registry="${clean_registry%/}"
+          clean_registry="${clean_registry:-ghcr.io}"
+          : "${REGISTRY_USER:?缺少 GHCR_USER Secret}"
+          : "${REGISTRY_PASSWORD:?缺少 GHCR_TOKEN Secret}"
+          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP:-/tmp}/home-hub-cloud-docker.XXXXXX")"
+          export DOCKER_CONFIG
+          printf 'CI_DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          printf '%s' "$REGISTRY_PASSWORD" |
+            docker login "$clean_registry" --username "$REGISTRY_USER" --password-stdin
+
+          image_base="$clean_registry/$IMAGE_NAMESPACE/$IMAGE_NAME"
+          tags=()
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tags+=("$image_base:main-$GITHUB_SHA" "$image_base:latest")
+          fi
+          if [[ -n "$RELEASE_TAG" ]]; then
+            tags+=("$image_base:$RELEASE_TAG")
+          fi
+
+          # 同一台 Runner 上的构建和清理串行使用持久化 BuildKit 状态。
+          exec 9>/tmp/home-hub-cloud-buildkit.lock
+          flock 9
+          bash ci/setup_builder.sh "$BUILDER_NAME"
+          bash scripts/build_image.sh "${tags[0]}" deploy/Dockerfile . "$image_base:buildcache" "${tags[@]:1}"
+
+      - name: 发布代理到 Gitea Releases
+        if: steps.checkout.outputs.publish == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/publish_gitea_release.sh
+
+      - name: 保留 BuildKit 缓存并清理本次构建文件
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${CI_DOCKER_CONFIG:-}" ]]; then
+            export DOCKER_CONFIG="$CI_DOCKER_CONFIG"
+            trap 'rm -rf -- "$CI_DOCKER_CONFIG" dist' EXIT
+            exec 9>/tmp/home-hub-cloud-buildkit.lock
+            flock 9
+            if docker buildx inspect "$BUILDER_NAME" >/dev/null 2>&1; then
+              docker buildx rm --keep-state "$BUILDER_NAME"
+            fi
+          elif [[ '${{ steps.checkout.outputs.publish }}' == true ]]; then
+            rm -rf -- dist
+          fi

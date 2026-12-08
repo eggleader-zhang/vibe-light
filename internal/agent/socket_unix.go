@@ -1,3 +1,5 @@
+//go:build !windows
+
 package agent
 
 import (
@@ -5,59 +7,52 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"syscall"
 	"time"
 )
 
-const localBaseURL = "http://vibe-agent"
+const DefaultSocket = "/tmp/vibe-agent.sock"
 
-func localClient(socket string) *http.Client {
+func defaultSocketPath() string { return DefaultSocket }
+
+func openLocalClient(socket string) (*localClient, error) {
 	var dialer net.Dialer
-	return &http.Client{
-		Transport: &http.Transport{
-			DisableKeepAlives: true,
-			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				return dialer.DialContext(ctx, "unix", socket)
-			},
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return newLocalClient("http://vibe-agent", "", func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "unix", socket)
+	}), nil
 }
 
-func listenUnix(path string) (*net.UnixListener, func(), error) {
+func listenLocal(path string) (*localListener, error) {
 	if err := clearStaleSocket(path); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		return nil, nil, fmt.Errorf("监听 Unix Socket 失败：%w", err)
+		return nil, fmt.Errorf("监听 Unix Socket 失败：%w", err)
 	}
 	// 关闭监听器后只移除本次绑定的文件，避免误删后来启动的监听器。
 	listener.SetUnlinkOnClose(false)
 	bound, err := os.Lstat(path)
 	if err != nil {
 		listener.Close()
-		return nil, nil, fmt.Errorf("检查 Unix Socket 失败：%w", err)
+		return nil, fmt.Errorf("检查 Unix Socket 失败：%w", err)
 	}
 	if bound.Mode()&os.ModeSocket == 0 {
 		listener.Close()
-		return nil, nil, fmt.Errorf("Unix Socket %s 在绑定期间被替换", path)
+		return nil, fmt.Errorf("Unix Socket %s 在绑定期间被替换", path)
 	}
-	cleanup := func() {
-		_ = listener.Close()
+	local := &localListener{Listener: listener, cleanup: func() error {
 		if current, err := os.Lstat(path); err == nil && current.Mode()&os.ModeSocket != 0 && os.SameFile(bound, current) {
 			_ = os.Remove(path)
 		}
-	}
+		return nil
+	}}
 	if err := os.Chmod(path, 0600); err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("设置 Unix Socket 权限失败：%w", err)
+		_ = local.Close()
+		return nil, fmt.Errorf("设置 Unix Socket 权限失败：%w", err)
 	}
-	return listener, cleanup, nil
+	return local, nil
 }
 
 func clearStaleSocket(path string) error {
