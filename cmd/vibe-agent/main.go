@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"home-hub-cloud/internal/agent"
+)
+
+func main() {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, input io.Reader, output, stderr io.Writer) error {
+	root := flags("vibe-agent", stderr)
+	configPath := root.String("config", "", "代理配置文件路径")
+	root.Usage = func() { usage(stderr) }
+	if err := root.Parse(args); err != nil {
+		return err
+	}
+	args = root.Args()
+	if len(args) == 0 {
+		usage(output)
+		return nil
+	}
+	command := args[0]
+	args = args[1:]
+	switch command {
+	case "daemon":
+		return runDaemon(args, *configPath, stderr)
+	case "hook":
+		runHook(args, *configPath, input, output)
+		return nil
+	case "install":
+		return runInstall(args, *configPath, output, stderr)
+	case "status":
+		return runStatus(args, *configPath, output, stderr)
+	case "launchd-plist":
+		return runPlist(args, *configPath, output, stderr)
+	default:
+		return fmt.Errorf("未知子命令 %q，请运行 vibe-agent --help", command)
+	}
+}
+
+func runDaemon(args []string, configPath string, stderr io.Writer) error {
+	set := flags("daemon", stderr)
+	set.StringVar(&configPath, "config", configPath, "代理配置文件路径")
+	set.String("relay-url", "", "中转服务基址")
+	set.String("token", "", "中转服务上报密钥")
+	set.String("device-id", "", "设备标识")
+	set.String("device-name", "", "设备显示名称")
+	set.String("socket", "", "Unix Socket 路径")
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	config, err := agent.LoadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	destinations := map[string]*string{
+		"relay-url":   &config.RelayURL,
+		"token":       &config.Token,
+		"device-id":   &config.DeviceID,
+		"device-name": &config.DeviceName,
+		"socket":      &config.SocketPath,
+	}
+	set.Visit(func(entry *flag.Flag) {
+		if destination := destinations[entry.Name]; destination != nil {
+			*destination = entry.Value.String()
+		}
+	})
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return agent.RunDaemon(ctx, config, log.New(stderr, "", log.LstdFlags))
+}
+
+func runHook(args []string, configPath string, input io.Reader, output io.Writer) {
+	set := flags("hook", io.Discard)
+	options := agent.HookOptions{ConfigPath: configPath}
+	set.StringVar(&options.ConfigPath, "config", configPath, "代理配置文件路径")
+	set.StringVar(&options.Harness, "harness", "", "Hook 来源")
+	set.StringVar(&options.Event, "event", "", "Hook 事件名")
+	set.StringVar(&options.SocketPath, "socket", "", "Unix Socket 路径")
+	if err := parseFlags(set, args); err != nil {
+		input = strings.NewReader("")
+	}
+	agent.RunHook(context.Background(), options, input, output)
+}
+
+func runInstall(args []string, configPath string, output, stderr io.Writer) error {
+	set := flags("install", stderr)
+	options := agent.InstallOptions{ConfigPath: configPath}
+	all := set.Bool("all", false, "安装两种 Hook")
+	set.StringVar(&options.CodexDir, "codex-dir", "", "Codex 配置目录")
+	set.StringVar(&options.GeminiDir, "gemini-dir", "", "Antigravity 配置目录")
+	set.StringVar(&options.Binary, "binary", "", "Hook 使用的 vibe-agent 路径")
+	set.StringVar(&options.SocketPath, "socket", "", "Unix Socket 路径")
+	set.StringVar(&options.ConfigPath, "config", configPath, "代理配置文件路径")
+	// 分段解析，让安装目标和选项可以交错书写。
+	for len(args) > 0 {
+		if err := set.Parse(args); err != nil {
+			return err
+		}
+		args = set.Args()
+		if len(args) == 0 {
+			break
+		}
+		switch args[0] {
+		case agent.Codex:
+			options.Codex = true
+		case agent.Antigravity:
+			options.Antigravity = true
+		default:
+			return fmt.Errorf("未知安装目标 %q，请指定 codex、antigravity 或 --all", args[0])
+		}
+		args = args[1:]
+	}
+	options.Codex = options.Codex || *all
+	options.Antigravity = options.Antigravity || *all
+	return agent.Install(options, output)
+}
+
+func runStatus(args []string, configPath string, output, stderr io.Writer) error {
+	set := flags("status", stderr)
+	set.StringVar(&configPath, "config", configPath, "代理配置文件路径")
+	socket := set.String("socket", "", "Unix Socket 路径")
+	asJSON := set.Bool("json", false, "输出 JSON")
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	path, err := agent.ResolveSocket(configPath, *socket)
+	if err != nil {
+		return err
+	}
+	status, err := agent.QueryStatus(context.Background(), path)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return json.NewEncoder(output).Encode(status)
+	}
+	return agent.WriteStatusTable(output, status)
+}
+
+func runPlist(args []string, configPath string, output, stderr io.Writer) error {
+	set := flags("launchd-plist", stderr)
+	var options agent.LaunchdOptions
+	set.StringVar(&options.ConfigPath, "config", configPath, "代理配置文件路径")
+	set.StringVar(&options.Label, "label", agent.DefaultLaunchdLabel, "LaunchAgent 标签")
+	set.StringVar(&options.Binary, "binary", "", "LaunchAgent 的 vibe-agent 路径")
+	set.StringVar(&options.LogDir, "log-dir", "", "日志目录")
+	if err := parseFlags(set, args); err != nil {
+		return err
+	}
+	return agent.WriteLaunchdPlist(output, options)
+}
+
+func flags(name string, output io.Writer) *flag.FlagSet {
+	set := flag.NewFlagSet(name, flag.ContinueOnError)
+	set.SetOutput(output)
+	set.Usage = func() {
+		fmt.Fprintf(output, "用法  vibe-agent %s [选项]\n", name)
+		set.PrintDefaults()
+	}
+	return set
+}
+
+func parseFlags(set *flag.FlagSet, args []string) error {
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	if set.NArg() > 0 {
+		return fmt.Errorf("%s 不接受位置参数", set.Name())
+	}
+	return nil
+}
+
+func usage(output io.Writer) {
+	fmt.Fprintln(output, `用法  vibe-agent [--config 路径] <子命令> [选项]
+  daemon         启动本机代理
+  hook           转发 Harness Hook 事件
+  install        安装 codex、antigravity 或 --all
+  status         查询本机代理状态
+  launchd-plist  输出 macOS LaunchAgent 配置`)
+}

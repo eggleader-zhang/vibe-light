@@ -1,0 +1,35 @@
+{
+  "_notice": "Synthetic, secret-free shape based on OpenAI Codex client schema v0.151.0; not a captured account response or public API contract.",
+  "rateLimits": {
+    "limitId": "codex",
+    "limitName": "Codex",
+    "planType": "personal",
+    "primary": {
+      "usedPercent": 43,
+      "windowDurationMins": 300,
+      "resetsAt": 1788072000
+    },
+    "secondary": {
+      "usedPercent": 18,
+      "windowDurationMins": 10080,
+      "resetsAt": 1788480000
+    }
+  },
+  "rateLimitsByLimitId": {
+    "codex": {
+      "limitId": "codex",
+      "limitName": "Codex",
+      "planType": "personal",
+      "primary": {
+        "usedPercent": 43,
+        "windowDurationMins": 300,
+        "resetsAt": 1788072000
+      },
+      "secondary": {
+        "usedPercent": 18,
+        "windowDurationMins": 10080,
+        "resetsAt": 1788480000
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "_notice": "Synthetic, secret-free OpenCode Console Go Plus status response; checked against the official Console frontend schema on 2026-10-13. Micro-cent amounts are strings; limits must be read from each meter.",
+  "product": "go-plus",
+  "access": {
+    "meters": {
+      "fiveHour": {
+        "startsAt": null,
+        "resetsAt": null,
+        "limitMicroCents": "4800000000",
+        "usedMicroCents": "0"
+      },
+      "week": {
+        "startsAt": "2026-10-12T00:00:00.000Z",
+        "resetsAt": "2026-10-19T00:00:00.000Z",
+        "limitMicroCents": "12000000000",
+        "usedMicroCents": "3000000000"
+      },
+      "month": {
+        "resetsAt": "2026-11-01T00:00:00.000Z",
+        "limitMicroCents": "24000000000",
+        "usedMicroCents": "6000000000"
+      }
+    }
+  }
+}

@@ -1,0 +1,86 @@
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 322px), 1fr)); gap: .9rem; }
+.quota-card { --provider-color: var(--accent); display: flex; flex-direction: column; overflow: hidden; }
+.quota-card::before { content: ""; display: block; height: 2px; background: color-mix(in srgb, var(--provider-color) 64%, transparent); }
+.quota-card-header { display: flex; align-items: center; gap: .7rem; padding: 1rem 1.05rem .8rem; }
+.color-mark { --provider-color: var(--accent); flex: 0 0 10px; width: 10px; height: 10px; background: var(--provider-color); border-radius: 50%; box-shadow: 0 0 11px color-mix(in srgb, var(--provider-color) 55%, transparent); }
+.quota-identity, .device-identity { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.provider-label { display: block; font-size: .75rem; color: var(--muted); margin-bottom: .1rem; }
+.quota-card h3, .device-card h3 { font-size: 1rem; line-height: 1.4; }
+.quota-body { flex: 1; display: grid; align-content: start; gap: .65rem; padding: 0 1.05rem 1rem; }
+.plan-label { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.quota-windows { display: grid; gap: .65rem; }
+.quota-window { min-width: 0; padding: .7rem .78rem; border: 1px solid #252e38; border-radius: 9px; background: var(--panel-deep); }
+.quota-metric { display: flex; align-items: baseline; justify-content: space-between; gap: .45rem; overflow-wrap: anywhere; }
+.quota-metric > span { font-size: .8rem; color: var(--muted); }
+.quota-metric strong { font-size: .91rem; color: var(--text); text-align: right; }
+.quota-track { margin: .5rem 0 0; overflow: hidden; height: 5px; border-radius: 5px; background: #29323e; }
+.quota-track span { display: block; height: 100%; border-radius: 5px; background: var(--provider-color); transition: width .25s; }
+.quota-track.warning span { background: var(--yellow); }
+.quota-track.danger span { background: var(--red); }
+.quota-timer { margin-top: .35rem; color: var(--quiet); font-size: .73rem; }
+.quota-message { font-size: .8rem; overflow-wrap: anywhere; }
+.quota-footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-top: 1px solid var(--line); padding: .62rem 1.05rem; font-size: .78rem; }
+.refresh-feedback { margin-top: .16rem; font-size: .78rem; overflow-wrap: anywhere; }
+
+.waiting-count { color: var(--red); }
+.devices-grid { align-items: start; }
+.device-card { padding: 1rem 1.05rem; }
+.device-header { display: flex; align-items: center; gap: .8rem; }
+.device-waiting_input, .beacon-waiting_input { --lamp: var(--red); }
+.device-running, .beacon-running { --lamp: var(--yellow); }
+.device-idle, .beacon-idle { --lamp: var(--green); }
+.device-offline, .beacon-offline { --lamp: var(--gray); }
+.device-state { font-size: .82rem; color: var(--lamp, var(--muted)); }
+.beacon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid color-mix(in srgb, var(--lamp) 38%, var(--panel));
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--lamp) 23%, #0d1014), #141921 75%);
+}
+.beacon span { width: 15px; height: 15px; border-radius: 50%; background: var(--lamp); box-shadow: 0 0 15px var(--lamp), inset 0 1px 2px #fff6; }
+.beacon-offline span { opacity: .55; box-shadow: none; }
+.device-counts { display: flex; justify-content: space-between; gap: .4rem; padding: .85rem 0 .6rem; }
+.device-counts > span, .agent-status > span:first-child { display: flex; align-items: center; gap: .3rem; font-size: .78rem; }
+.device-counts strong { font-family: var(--mono); font-size: .85rem; }
+.device-counts i, .agent-status i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--lamp); }
+.device-heartbeat { display: flex; justify-content: space-between; gap: .5rem; color: var(--muted); font-size: .78rem; }
+.agent-list { margin-top: .75rem; border-top: 1px solid var(--line); }
+.agent-list summary { display: flex; justify-content: space-between; align-items: center; min-height: 40px; padding-top: .2rem; color: var(--muted); cursor: pointer; list-style: none; }
+.agent-list summary::-webkit-details-marker { display: none; }
+.agent-list summary strong { color: var(--text); }
+.agent-list[open] summary .icon { transform: rotate(180deg); }
+.agent-list ul { display: grid; gap: .42rem; }
+.agent-row { display: grid; gap: .28rem; padding: .58rem .65rem; border: 1px solid #252e38; border-radius: 8px; background: var(--panel-deep); overflow-wrap: anywhere; }
+.agent-main { display: flex; flex-wrap: wrap; align-items: center; column-gap: .45rem; font-size: .83rem; }
+.harness { padding: .12rem .3rem; border-radius: 4px; background: #202934; color: #c0cad6; font-size: .67rem; }
+.agent-title { color: var(--text); font-size: .82rem; }
+.agent-detail { color: var(--muted); font-size: .78rem; }
+.agent-status { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; color: var(--muted); font-size: .72rem; }
+.agent-status > span:first-child { color: var(--lamp, var(--muted)); }
+
+.account-list { display: grid; gap: .75rem; }
+.account-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .7rem 1.25rem; padding: .95rem 1.05rem; }
+.account-info { display: grid; gap: .3rem; min-width: 0; }
+.account-title { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .55rem; overflow-wrap: anywhere; min-width: 0; }
+.account-title h2 { font-size: 1.03rem; }
+.account-meta { display: flex; flex-wrap: wrap; gap: .18rem .75rem; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+.account-message { color: #bfcad6; font-size: .8rem; overflow-wrap: anywhere; }
+.account-message:empty { display: none; }
+.account-controls { display: grid; justify-items: end; gap: .35rem; }
+.account-buttons { display: flex; flex-wrap: wrap; gap: .35rem; }
+.button.row-button { width: 39px; padding: 0; }
+.row-button span { display: none; }
+.danger-button { color: var(--red); }
+
+@media (max-width: 640px) {
+  .card-grid { grid-template-columns: minmax(0, 1fr); }
+  .account-row { grid-template-columns: minmax(0, 1fr); }
+  .account-controls { justify-items: start; }
+  .account-buttons { gap: .32rem; }
+  .button.row-button { width: 44px; }
+  .agent-list summary { min-height: 44px; }
+}

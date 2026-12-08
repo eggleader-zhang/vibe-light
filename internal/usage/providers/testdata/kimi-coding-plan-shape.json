@@ -1,0 +1,31 @@
+{
+  "_notice": "Synthetic, secret-free shape covering fields accepted by the official Kimi CLI usage parser; not a captured account response.",
+  "usage": {
+    "limit": 100,
+    "used": 64,
+    "remaining": 36,
+    "resetAt": 1788480000
+  },
+  "limits": [
+    {
+      "name": "5 hours",
+      "detail": {
+        "limit": 100,
+        "used": 21,
+        "remaining": 79,
+        "reset_at": 1788075600
+      },
+      "window": {
+        "duration": 5,
+        "timeUnit": "hour"
+      }
+    },
+    {
+      "name": "Weekly",
+      "limit": 100,
+      "used": 64,
+      "remaining": 36,
+      "resetAt": 1788480000
+    }
+  ]
+}

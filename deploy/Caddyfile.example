@@ -1,0 +1,11 @@
+# 将域名替换成管理台的 HTTPS 域名。
+hub.example.com {
+	@streams path /api/v1/stream/* /api/admin/stream/*
+	handle @streams {
+		# text/event-stream 由 Caddy 逐帧刷新，客户端断开时可结束上游请求。
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8080
+	}
+}

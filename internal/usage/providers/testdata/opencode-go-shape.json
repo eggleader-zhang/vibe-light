@@ -1,0 +1,20 @@
+{
+  "_notice": "Synthetic, secret-free response shaped after the official OpenCode Go usage route; percent means used percent.",
+  "usage": {
+    "rolling": {
+      "status": "rate-limited",
+      "percent": 100,
+      "resetsAt": "2026-08-30T20:20:00.000Z"
+    },
+    "weekly": {
+      "status": "ok",
+      "percent": 40,
+      "resetsAt": "2026-09-04T14:40:00.000Z"
+    },
+    "monthly": {
+      "status": "ok",
+      "percent": 25,
+      "resetsAt": "2026-10-01T09:20:00.000Z"
+    }
+  }
+}
