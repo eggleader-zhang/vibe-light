@@ -12,7 +12,7 @@ if ! docker buildx inspect "$name" >/dev/null 2>&1; then
     --driver-opt "image=$buildkit_image" --driver-opt network=host \
     --driver-opt "env.http_proxy=${HTTP_PROXY:-}" \
     --driver-opt "env.https_proxy=${HTTPS_PROXY:-}" \
-    --driver-opt "env.no_proxy=${NO_PROXY:-.eggleader.site}" \
+    --driver-opt "env.no_proxy=.eggleader.site" \
     --buildkitd-flags '--allow-insecure-entitlement network.host' \
     --buildkitd-config "$config"
 fi
