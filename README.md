@@ -207,15 +207,15 @@ docker run -d --name home-hub-cloud --restart unless-stopped \
 | Secrets | `GHCR_USER` | 镜像仓库登录用户名 |
 | Secrets | `GHCR_TOKEN` | 允许推送镜像和 `buildcache` 的令牌 |
 
-- 推送到 `main` 会构建并推送镜像标签 `main-<提交 SHA>` 和 `latest`，并更新 Gitea 的 `latest` 滚动预发布。请通过发布说明中的提交链接查找当前二进制的对应源码。Gitea 依据 Git 标签生成源码归档。
-- 推送 `v*` Git 标签会发布同名镜像标签和正式 Release。手动运行工作流时可选择分支或标签，并通过 `release_tag` 为所选提交指定正式发布标签。已有标签需指向该提交，`latest` 保留给滚动预发布。`main` 上手动指定标签时会同时更新该分支的镜像标签。
+- 每次推送到 `main` 都会为本次检出的提交创建独立的 `main-YYYYMMDD-<短SHA>` 预发布 Release，标签取提交日期和 SHA 的前七位，与 `vibe-agent version` 的输出一致。重跑同一提交会更新同一条 Release 及其构建附件。镜像推送到 `main-<提交 SHA>` 和 `latest`。
+- 推送 `v*` Git 标签会发布同名镜像标签和正式 Release。手动运行工作流时可选择分支或标签，并通过 `release_tag` 为所选提交指定正式发布标签。已有标签需指向该提交，`latest` 保留给 `main` 镜像。`main` 上手动指定标签时会同时更新该分支的镜像标签。
 - `main` 的纯文档变更会跳过流水线。手动运行时，选择其他分支且留空 `release_tag` 会执行前端和 Go 检查。 [流水线配置](.gitea/workflows/cicd.yaml)
 
 ## 开发机代理
 
 ### 下载、校验和安装
 
-打开 Gitea Releases，下载与你的系统对应的二进制文件以及同一 Release 的 `SHA256SUMS.txt`，将两者放到同一目录。建议选用 `v*` 正式版本，`latest` 滚动预发布的代理版本号形如 `main-<提交 SHA>`。 [Gitea Releases](https://gitea.eggleader.site/eggleader/home-hub-cloud/releases)
+打开 Gitea Releases，下载与你的系统对应的二进制文件以及同一 Release 的 `SHA256SUMS.txt`，将两者放到同一目录。建议选用 `v*` 正式版本。通过 Release 说明中的提交链接可以查找对应源码，Gitea 也会依据该版本标签生成源码归档。 [Gitea Releases](https://gitea.eggleader.site/eggleader/home-hub-cloud/releases)
 
 | 系统 | 文件 |
 | --- | --- |

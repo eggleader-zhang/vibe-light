@@ -19,7 +19,7 @@ on:
 permissions:
   contents: write
 
-# 同一发布标签串行更新，避免重复删除或上传同名附件。
+# 同一分支或发布标签串行构建，防止旧提交后完成覆盖 GHCR latest 或并发写附件。
 concurrency:
   group: home-hub-cloud-${{ github.event.inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
@@ -85,22 +85,26 @@ jobs:
           if [[ -n "$tag" ]]; then
             if [[ "$tag" == [Ll][Aa][Tt][Ee][Ss][Tt] || ! "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] ||
                ! git check-ref-format "refs/tags/$tag"; then
-              printf '发布标签须同时符合 Git 和 Docker 标签格式，latest 保留给滚动预发布。\n' >&2
+              printf '发布标签须同时符合 Git 和 Docker 标签格式，latest 保留给 main 镜像。\n' >&2
               exit 1
             fi
-            # 手工选择已有标签时，校验轻量或附注标签指向本次检出的提交。
-            if [[ "$tag" == "$DISPATCH_RELEASE_TAG" && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-              refs="$(git -c credential.helper= ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")"
-              tagged_sha="$(awk 'NR == 1 || $2 ~ /\^\{\}$/ { sha = $1 } END { print sha }' <<< "$refs")"
-              if [[ -n "$tagged_sha" && "$tagged_sha" != "$sha" ]]; then
-                printf '标签 %s 指向 %s，请选择该标签对应的引用运行流水线。\n' "$tag" "$tagged_sha" >&2
-                exit 1
-              fi
-            fi
           fi
-          if [[ "$GITHUB_REF" == refs/heads/main || -n "$tag" ]]; then
+
+          version="$tag"
+          if [[ -z "$version" && "$GITHUB_REF" == refs/heads/main ]]; then
+            commit_date="$(TZ=UTC git show -s --format=%cd --date=format:%Y%m%d "$sha")"
+            version="main-${commit_date}-${sha:0:7}"
+          fi
+          if [[ -n "$version" ]]; then
+            # 校验已有轻量或附注标签指向本次检出的提交。
+            refs="$(git -c credential.helper= ls-remote --tags origin "refs/tags/$version" "refs/tags/$version^{}")"
+            tagged_sha="$(awk 'NR == 1 || $2 ~ /\^\{\}$/ { sha = $1 } END { print sha }' <<< "$refs")"
+            if [[ -n "$tagged_sha" && "$tagged_sha" != "$sha" ]]; then
+              printf '标签 %s 指向 %s，本次检出的提交为 %s。\n' "$version" "$tagged_sha" "$sha" >&2
+              exit 1
+            fi
             printf 'publish=true\n' >> "$GITHUB_OUTPUT"
-            printf 'BUILD_SHA=%s\nRELEASE_TAG=%s\nVERSION=%s\n' "$sha" "$tag" "${tag:-main-$sha}" >> "$GITHUB_ENV"
+            printf 'BUILD_SHA=%s\nRELEASE_TAG=%s\nVERSION=%s\n' "$sha" "$tag" "$version" >> "$GITHUB_ENV"
           fi
 
       - name: 检查并构建前端

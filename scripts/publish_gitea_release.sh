@@ -12,10 +12,9 @@ if [[ -z "$tag" ]]; then
     printf '当前引用没有待发布的版本。\n'
     exit 0
   fi
-  tag=latest
   prerelease=true
 elif [[ "$tag" == [Ll][Aa][Tt][Ee][Ss][Tt] || ! "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
-  printf '正式发布标签须符合 Docker 标签格式，latest 保留给滚动预发布。\n' >&2
+  printf '正式发布标签须符合 Docker 标签格式，latest 保留给 main 镜像。\n' >&2
   exit 2
 fi
 
@@ -23,9 +22,22 @@ fi
 : "${GITHUB_REPOSITORY:?缺少 Gitea 仓库路径}"
 : "${GITHUB_TOKEN:?缺少 Gitea Actions 令牌}"
 commit="${BUILD_SHA:-${GITHUB_SHA:?缺少当前提交 SHA}}"
+repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "$prerelease" == true ]]; then
+  tag="${MAIN_RELEASE_TAG:-${VERSION:-}}"
+  if [[ -z "$tag" ]]; then
+    commit_date="$(TZ=UTC git -C "$repo_dir" show -s --format=%cd --date=format:%Y%m%d "$commit")"
+    tag="main-${commit_date}-${commit:0:7}"
+  fi
+  if [[ ! "$tag" =~ ^main-[0-9]{8}-[0-9a-f]{7}$ ]]; then
+    printf '预发布标签须符合 main-YYYYMMDD-<7 位提交 SHA> 格式。\n' >&2
+    exit 2
+  fi
+fi
+
 server="${GITHUB_SERVER_URL%/}"
 api="$server/api/v1/repos/$GITHUB_REPOSITORY/releases"
-asset_dir="${1:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/dist/release}"
+asset_dir="${1:-$repo_dir/dist/release}"
 artifacts=(vibe-agent-darwin-arm64 vibe-agent-linux-amd64 vibe-agent-windows-amd64.exe SHA256SUMS.txt)
 for asset in "${artifacts[@]}"; do
   if [[ ! -s "$asset_dir/$asset" ]]; then
@@ -67,14 +79,14 @@ import json
 import sys
 
 tag, commit, prerelease, repo = sys.argv[1:]
-rolling = prerelease == "true"
 print(json.dumps({
     "tag_name": tag,
-    "name": "vibe-agent 滚动预发布" if rolling else f"vibe-agent {tag}",
-    "body": f"构建提交 [`{commit}`]({repo}/commit/{commit})。\n\n下载对应平台的二进制，并用 `SHA256SUMS.txt` 校验。",
+    "name": f"vibe-agent {tag}",
+    "body": f"构建提交 [`{commit}`]({repo}/commit/{commit})。\n\n"
+            f"`vibe-agent version` 输出 `{tag}`。下载对应平台的二进制，并用 `SHA256SUMS.txt` 校验。",
     "target_commitish": commit,
     "draft": False,
-    "prerelease": rolling,
+    "prerelease": prerelease == "true",
 }, ensure_ascii=False))
 PY
 )"
