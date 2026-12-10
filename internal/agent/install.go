@@ -15,14 +15,18 @@ import (
 )
 
 const (
-	codexMarker       = " # 由 vibe-agent 管理"
-	windowsHookMarker = " --vibe-agent-managed"
-	posixQuotedPath   = `'(?:[^']|'\\'')*'`
+	codexMarker     = " # 由 vibe-agent 管理"
+	managedHookFlag = " --vibe-agent-managed"
+	posixQuotedPath = `'(?:[^']|'\\'')*'`
 )
 
 var (
-	windowsManagedHook = regexp.MustCompile(`^"[^"\x00-\x1f]+" hook --harness (codex|antigravity) --event ([A-Za-z]+)` + windowsHookMarker + ` --socket "[^"\x00-\x1f]+"$`)
-	legacyAntigravity  = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness antigravity --event ([A-Za-z]+) --socket ` + posixQuotedPath + `$`)
+	codexHookEvents = []string{sessionStart, preToolUse, postToolUse, permissionRequest, userPromptSubmit, stop, sessionEnd}
+	zcodeHookEvents = []string{sessionStart, userPromptSubmit, preToolUse, permissionRequest, postToolUse, postToolUseFailure, stop}
+
+	windowsManagedHook = regexp.MustCompile(`^"[^"\x00-\x1f]+" hook --harness (codex|antigravity|zcode) --event ([A-Za-z]+)` + managedHookFlag + `(?: --socket "[^"\x00-\x1f]+")?$`)
+	posixZCodeHook     = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness zcode --event ([A-Za-z]+)` + managedHookFlag + `(?: --socket ` + posixQuotedPath + `)?$`)
+	legacyAntigravity  = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness antigravity --event ([A-Za-z]+)(?: --socket ` + posixQuotedPath + `)?$`)
 	legacyCodexHook    = regexp.MustCompile(`^(?:vibe-agent|[^\s'";&|<>()$\x60]+/vibe-agent|'(?:[^']*/)?vibe-agent'|"(?:[^"$\x60]*/)?vibe-agent")` +
 		`[ \t]+hook[ \t]+--harness[ \t]+codex(?:[ \t]+--event[ \t]+([A-Za-z]+))?(?:[ \t]+--socket[ \t]+` + posixQuotedPath + `)?$`)
 )
@@ -30,8 +34,10 @@ var (
 type InstallOptions struct {
 	Codex       bool
 	Antigravity bool
+	ZCode       bool
 	CodexDir    string
 	GeminiDir   string
+	ZCodeConfig string
 	Binary      string
 	SocketPath  string
 	ConfigPath  string
@@ -49,8 +55,8 @@ type matchedHooks struct {
 }
 
 func Install(options InstallOptions, output io.Writer) error {
-	if !options.Codex && !options.Antigravity {
-		return fmt.Errorf("请指定 codex、antigravity 或 --all")
+	if !options.Codex && !options.Antigravity && !options.ZCode {
+		return fmt.Errorf("请指定 codex、antigravity、zcode 或 --all")
 	}
 	binary, err := binaryPath(options.Binary)
 	if err != nil {
@@ -100,6 +106,21 @@ func Install(options InstallOptions, output io.Writer) error {
 			return err
 		}
 	}
+	if options.ZCode {
+		if options.SocketPath == "" {
+			socket = omitDefaultHookSocket(socket)
+		}
+		if options.ZCodeConfig == "" {
+			return writeZCodeHooks(output, runtime.GOOS, binary, socket)
+		}
+		if err := updateHooks(options.ZCodeConfig, func(root map[string]json.RawMessage) error {
+			return mergeZCode(root, runtime.GOOS, binary, socket)
+		}); err != nil {
+			return fmt.Errorf("安装 ZCode Hook 失败：%w", err)
+		}
+		_, err := fmt.Fprintf(output, "已配置 ZCode Hook 文件 %s\n", options.ZCodeConfig)
+		return err
+	}
 	return nil
 }
 
@@ -121,18 +142,27 @@ func makeHook(goos, binary, socket, harness, event string) (commandHook, error) 
 
 func buildHookCommandForOS(goos, binary, socket, harness, event string) (string, error) {
 	args := " hook --harness " + harness + " --event " + event
+	if goos == "windows" || harness == ZCode {
+		args += managedHookFlag
+	}
 	if goos == "windows" {
 		program, err := quoteWindowsHookPath(binary)
 		if err != nil {
 			return "", err
 		}
-		endpoint, err := quoteWindowsHookPath(socket)
-		if err != nil {
-			return "", err
+		if socket != "" {
+			endpoint, err := quoteWindowsHookPath(socket)
+			if err != nil {
+				return "", err
+			}
+			args += " --socket " + endpoint
 		}
-		return program + args + windowsHookMarker + " --socket " + endpoint, nil
+		return program + args, nil
 	}
-	command := shellQuote(binary) + args + " --socket " + shellQuote(socket)
+	command := shellQuote(binary) + args
+	if socket != "" {
+		command += " --socket " + shellQuote(socket)
+	}
 	if harness == Codex {
 		command += codexMarker
 	}
@@ -157,30 +187,44 @@ func isManagedHookCommand(command, harness, event string) bool {
 	if match := windowsManagedHook.FindStringSubmatch(command); match != nil {
 		return match[1] == harness && match[2] == event
 	}
-	if harness == Codex {
+	switch harness {
+	case Codex:
 		if strings.HasSuffix(command, codexMarker) {
 			return true
 		}
 		match := legacyCodexHook.FindStringSubmatch(command)
 		return match != nil && (match[1] == "" || match[1] == event)
+	case Antigravity:
+		match := legacyAntigravity.FindStringSubmatch(command)
+		return match != nil && match[1] == event
+	case ZCode:
+		match := posixZCodeHook.FindStringSubmatch(command)
+		return match != nil && match[1] == event
 	}
-	match := legacyAntigravity.FindStringSubmatch(command)
-	return match != nil && match[1] == event
+	return false
 }
 
 func mergeCodex(root map[string]json.RawMessage, goos, binary, socket string) error {
+	return mergeHookGroups(root, goos, binary, socket, Codex, codexHookEvents)
+}
+
+func mergeZCode(root map[string]json.RawMessage, goos, binary, socket string) error {
+	return mergeHookGroups(root, goos, binary, socket, ZCode, zcodeHookEvents)
+}
+
+func mergeHookGroups(root map[string]json.RawMessage, goos, binary, socket, harness string, names []string) error {
 	events := make(map[string]json.RawMessage)
 	if existing, found := root["hooks"]; found {
 		if err := json.Unmarshal(existing, &events); err != nil || events == nil {
-			return fmt.Errorf("Codex hooks 必须是 JSON 对象")
+			return fmt.Errorf("hooks 必须是 JSON 对象")
 		}
 	}
-	for _, name := range []string{sessionStart, preToolUse, postToolUse, permissionRequest, userPromptSubmit, stop, sessionEnd} {
-		groups, err := keepOtherMatchedHooks(events[name], Codex, name)
+	for _, name := range names {
+		groups, err := keepOtherMatchedHooks(events[name], harness, name)
 		if err != nil {
-			return fmt.Errorf("Codex %s Hook 配置无效：%w", name, err)
+			return fmt.Errorf("%s Hook 配置无效：%w", name, err)
 		}
-		hook, err := makeHook(goos, binary, socket, Codex, name)
+		hook, err := makeHook(goos, binary, socket, harness, name)
 		if err != nil {
 			return err
 		}

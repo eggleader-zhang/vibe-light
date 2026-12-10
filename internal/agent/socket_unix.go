@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-const DefaultSocket = "/tmp/vibe-agent.sock"
-
 func defaultSocketPath() string { return DefaultSocket }
 
 func openLocalClient(socket string) (*localClient, error) {

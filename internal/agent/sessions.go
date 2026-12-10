@@ -2,6 +2,7 @@ package agent
 
 import (
 	"time"
+	"unicode/utf8"
 
 	"home-hub-cloud/internal/model"
 )
@@ -120,6 +121,13 @@ func updateAgent(current model.Agent, event Event, state model.State, now time.T
 		switch {
 		case event.Name == permissionRequest:
 			current.Detail = "等待工具授权"
+		case event.Name == postToolUseFailure:
+			current.Detail = "工具执行失败"
+			if event.ToolName != "" {
+				const prefix, suffix = "工具 ", " 执行失败"
+				name := model.CleanText(event.ToolName, model.MaxDetail-utf8.RuneCountInString(prefix+suffix))
+				current.Detail = prefix + name + suffix
+			}
 		case state == model.StateWaitingInput:
 			current.Detail = "等待用户回答"
 		case event.ToolName != "":

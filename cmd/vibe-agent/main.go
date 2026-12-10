@@ -51,6 +51,8 @@ func run(args []string, input io.Reader, output, stderr io.Writer) error {
 		return nil
 	case "install":
 		return runInstall(args, *configPath, output, stderr)
+	case "print-hooks":
+		return runPrintHooks(args, *configPath, output, stderr)
 	case "status":
 		return runStatus(args, *configPath, output, stderr)
 	case "launchd-plist":
@@ -119,9 +121,14 @@ func runHook(args []string, configPath string, input io.Reader, output io.Writer
 func runInstall(args []string, configPath string, output, stderr io.Writer) error {
 	set := flags("install", stderr)
 	options := agent.InstallOptions{ConfigPath: configPath}
-	all := set.Bool("all", false, "安装两种 Hook")
+	set.Usage = func() {
+		fmt.Fprintln(stderr, "用法  vibe-agent install <codex|antigravity|zcode|--all> [选项]")
+		set.PrintDefaults()
+	}
+	all := set.Bool("all", false, "安装 Codex 和 Antigravity Hook")
 	set.StringVar(&options.CodexDir, "codex-dir", "", "Codex 配置目录")
 	set.StringVar(&options.GeminiDir, "gemini-dir", "", "Antigravity 配置目录")
+	set.StringVar(&options.ZCodeConfig, "zcode-config", "", "ZCode Hook 的 JSON 配置路径，省略时打印命令")
 	set.StringVar(&options.Binary, "binary", "", "Hook 使用的 vibe-agent 路径")
 	set.StringVar(&options.SocketPath, "socket", "", "本机端点路径")
 	set.StringVar(&options.ConfigPath, "config", configPath, "代理配置文件路径")
@@ -139,14 +146,48 @@ func runInstall(args []string, configPath string, output, stderr io.Writer) erro
 			options.Codex = true
 		case agent.Antigravity:
 			options.Antigravity = true
+		case agent.ZCode:
+			options.ZCode = true
 		default:
-			return fmt.Errorf("未知安装目标 %q，请指定 codex、antigravity 或 --all", args[0])
+			return fmt.Errorf("未知安装目标 %q，请指定 codex、antigravity、zcode 或 --all", args[0])
 		}
 		args = args[1:]
 	}
 	options.Codex = options.Codex || *all
 	options.Antigravity = options.Antigravity || *all
-	return agent.Install(options, output)
+	if err := agent.Install(options, output); err != nil {
+		return err
+	}
+	if *all && !options.ZCode {
+		_, err := fmt.Fprintln(output, "如需配置 ZCode，请运行 vibe-agent print-hooks zcode。")
+		return err
+	}
+	return nil
+}
+
+func runPrintHooks(args []string, configPath string, output, stderr io.Writer) error {
+	set := flags("print-hooks", stderr)
+	set.Usage = func() {
+		fmt.Fprintln(stderr, "用法  vibe-agent print-hooks <zcode|codex|antigravity> [选项]")
+		set.PrintDefaults()
+	}
+	options := agent.PrintHooksOptions{ConfigPath: configPath}
+	set.StringVar(&options.Binary, "binary", "", "Hook 使用的 vibe-agent 路径")
+	set.StringVar(&options.SocketPath, "socket", "", "目标系统的本机端点路径")
+	set.StringVar(&options.ConfigPath, "config", configPath, "读取指定代理配置文件中的端点路径")
+	set.StringVar(&options.OS, "os", "", "目标系统 windows、darwin 或 linux，默认当前系统")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	args = set.Args()
+	if len(args) == 0 {
+		return fmt.Errorf("请为 print-hooks 指定 zcode、codex 或 antigravity")
+	}
+	options.Harness = args[0]
+	if err := parseFlags(set, args[1:]); err != nil {
+		return err
+	}
+	return agent.WriteHooks(output, options)
 }
 
 func runStatus(args []string, configPath string, output, stderr io.Writer) error {
@@ -208,7 +249,8 @@ func usage(output io.Writer) {
 	fmt.Fprintln(output, `用法  vibe-agent [--config 路径] <子命令> [选项]
   daemon         启动本机代理
   hook           转发 Harness Hook 事件
-  install        安装 codex、antigravity 或 --all
+  install        安装 codex、antigravity、zcode 或 --all
+  print-hooks    输出 zcode、codex 或 antigravity 的 Hook 配置
   status         查询本机代理状态
   launchd-plist  输出 macOS LaunchAgent 配置
   version        输出版本号，也可使用 --version 或 -version`)

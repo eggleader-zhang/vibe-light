@@ -3,12 +3,16 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strings"
 	"time"
 
 	"home-hub-cloud/internal/model"
@@ -17,17 +21,19 @@ import (
 const (
 	Codex       = "codex"
 	Antigravity = "antigravity"
+	ZCode       = "zcode"
 
-	sessionStart      = "SessionStart"
-	preToolUse        = "PreToolUse"
-	postToolUse       = "PostToolUse"
-	userPromptSubmit  = "UserPromptSubmit"
-	permissionRequest = "PermissionRequest"
-	stop              = "Stop"
-	sessionEnd        = "SessionEnd"
-	preInvocation     = "PreInvocation"
-	postInvocation    = "PostInvocation"
-	askQuestion       = "ask_question"
+	sessionStart       = "SessionStart"
+	preToolUse         = "PreToolUse"
+	postToolUse        = "PostToolUse"
+	postToolUseFailure = "PostToolUseFailure"
+	userPromptSubmit   = "UserPromptSubmit"
+	permissionRequest  = "PermissionRequest"
+	stop               = "Stop"
+	sessionEnd         = "SessionEnd"
+	preInvocation      = "PreInvocation"
+	postInvocation     = "PostInvocation"
+	askQuestion        = "ask_question"
 
 	hookTimeout = 250 * time.Millisecond
 	hookLimit   = 1 << 20
@@ -53,20 +59,29 @@ type HookOptions struct {
 }
 
 type hookPayload struct {
-	SessionID      string   `json:"session_id"`
-	CamelSessionID string   `json:"sessionId"`
-	ConversationID string   `json:"conversationId"`
-	Name           string   `json:"hook_event_name"`
-	CamelName      string   `json:"hookEventName"`
-	CWD            string   `json:"cwd"`
-	WorkspacePaths []string `json:"workspacePaths"`
-	Project        string   `json:"project"`
-	Title          string   `json:"title"`
-	Detail         string   `json:"detail"`
-	FullyIdle      *bool    `json:"fullyIdle"`
-	ToolName       string   `json:"tool_name"`
-	CamelToolName  string   `json:"toolName"`
-	ToolCall       struct {
+	SessionID           string          `json:"session_id"`
+	CamelSessionID      string          `json:"sessionId"`
+	ConversationID      string          `json:"conversationId"`
+	SnakeConversationID json.RawMessage `json:"conversation_id"`
+	ThreadID            json.RawMessage `json:"thread_id"`
+	CamelThreadID       json.RawMessage `json:"threadId"`
+	ChatID              json.RawMessage `json:"chat_id"`
+	CamelChatID         json.RawMessage `json:"chatId"`
+	Name                string          `json:"hook_event_name"`
+	CamelName           string          `json:"hookEventName"`
+	Event               json.RawMessage `json:"event"`
+	CWD                 string          `json:"cwd"`
+	Workspace           json.RawMessage `json:"workspace"`
+	WorkspacePath       json.RawMessage `json:"workspace_path"`
+	CamelWorkspacePath  json.RawMessage `json:"workspacePath"`
+	WorkspacePaths      []string        `json:"workspacePaths"`
+	Project             string          `json:"project"`
+	Title               string          `json:"title"`
+	Detail              string          `json:"detail"`
+	FullyIdle           *bool           `json:"fullyIdle"`
+	ToolName            string          `json:"tool_name"`
+	CamelToolName       string          `json:"toolName"`
+	ToolCall            struct {
 		Name string `json:"name"`
 	} `json:"toolCall"`
 }
@@ -85,7 +100,7 @@ func RunHook(parent context.Context, options HookOptions, input io.Reader, outpu
 
 // runHook 将读取输入、解析配置和本地请求限制在同一个时间预算内。
 func runHook(parent context.Context, options HookOptions, input io.Reader, output io.Writer, forward func(context.Context, Event)) {
-	if options.Harness != Codex && options.Harness != Antigravity {
+	if options.Harness != Codex && options.Harness != Antigravity && options.Harness != ZCode {
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, hookTimeout)
@@ -150,18 +165,29 @@ func readHook(options HookOptions, input io.Reader) Event {
 		return event
 	}
 	if event.Name == "" {
-		event.Name = firstText(payload.Name, payload.CamelName)
+		event.Name = firstText(payload.Name, payload.CamelName, firstHookString(payload.Event))
 	}
-	event.SessionID = firstText(payload.SessionID, payload.CamelSessionID, payload.ConversationID)
+	event.SessionID = firstText(payload.SessionID, payload.CamelSessionID, payload.ConversationID,
+		firstHookString(payload.SnakeConversationID, payload.ThreadID, payload.CamelThreadID, payload.ChatID, payload.CamelChatID))
+	cwd := firstText(payload.CWD, firstHookString(payload.Workspace, payload.WorkspacePath, payload.CamelWorkspacePath))
+	if cwd == "" && len(payload.WorkspacePaths) > 0 {
+		cwd = payload.WorkspacePaths[0]
+	}
 	event.Project = payload.Project
-	if event.Project == "" {
-		cwd := payload.CWD
-		if cwd == "" && len(payload.WorkspacePaths) > 0 {
-			cwd = payload.WorkspacePaths[0]
+	if event.Harness == ZCode {
+		base, location := zcodeLocation(cwd)
+		event.Project = firstText(event.Project, base)
+		if event.SessionID == "" {
+			if location == "" {
+				_, location = zcodeLocation(event.Project)
+			}
+			if location != "" {
+				sum := sha256.Sum256([]byte(location))
+				event.SessionID = fmt.Sprintf("%s-%x", ZCode, sum[:8])
+			}
 		}
-		if cwd != "" {
-			event.Project = filepath.Base(cwd)
-		}
+	} else if event.Project == "" && cwd != "" {
+		event.Project = filepath.Base(cwd)
 	}
 	event.Title = payload.Title
 	event.Detail = payload.Detail
@@ -170,9 +196,54 @@ func readHook(options HookOptions, input io.Reader) Event {
 	return event.clean()
 }
 
+// firstHookString 跳过类型不同的别名，避免丢弃包含有效字段的事件。
+func firstHookString(values ...json.RawMessage) string {
+	for _, value := range values {
+		if len(value) == 0 || value[0] != '"' {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(value, &text); err == nil && strings.TrimSpace(text) != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// zcodeLocation 归一化工作目录，同时为显示保留目录名的大小写。
+func zcodeLocation(value string) (base, location string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", ""
+	}
+	drive := len(value) >= 2 && value[1] == ':' && strings.ContainsRune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", rune(value[0]))
+	unc := strings.HasPrefix(value, `\\`) || strings.HasPrefix(value, "//") && !strings.HasPrefix(value, "///")
+	windows := runtime.GOOS == "windows" || drive || unc || !strings.HasPrefix(value, "/") && strings.Contains(value, `\`)
+	if windows {
+		value = strings.ReplaceAll(value, `\`, "/")
+	}
+	switch {
+	case drive:
+		if len(value) > 2 {
+			value = value[:2] + path.Clean(value[2:])
+		}
+	case unc:
+		server, rest, _ := strings.Cut(strings.TrimLeft(value, "/"), "/")
+		share, tail, _ := strings.Cut(strings.TrimLeft(rest, "/"), "/")
+		value = "//" + server + "/" + share + strings.TrimSuffix(path.Clean("/"+tail), "/")
+	default:
+		value = path.Clean(value)
+	}
+	base = path.Base(value)
+	if windows {
+		value = strings.ToLower(value)
+	}
+	return base, value
+}
+
 func firstText(values ...string) string {
 	for _, value := range values {
-		if value != "" {
+		if strings.TrimSpace(value) != "" {
 			return value
 		}
 	}
@@ -181,10 +252,12 @@ func firstText(values ...string) string {
 
 func (e Event) supported() bool {
 	switch e.Harness {
-	case Codex:
+	case Codex, ZCode:
 		switch e.Name {
 		case sessionStart, preToolUse, postToolUse, userPromptSubmit, permissionRequest, stop, sessionEnd:
 			return true
+		case postToolUseFailure:
+			return e.Harness == ZCode
 		}
 	case Antigravity:
 		switch e.Name {

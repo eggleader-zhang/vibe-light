@@ -12,6 +12,9 @@ import (
 	"home-hub-cloud/internal/model"
 )
 
+// DefaultSocket 是 macOS 和 Linux 的默认端点。
+const DefaultSocket = "/tmp/vibe-agent.sock"
+
 type Config struct {
 	RelayURL   string `json:"relayUrl"`
 	Token      string `json:"token"`

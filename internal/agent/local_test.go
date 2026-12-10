@@ -166,7 +166,7 @@ func TestInstallMerge(t *testing.T) {
 	finalCodex := readTestFile(t, codexPath)
 	marker := codexMarker
 	if runtime.GOOS == "windows" {
-		marker = windowsHookMarker
+		marker = managedHookFlag
 	}
 	if !strings.Contains(string(finalCodex), "新版程序") || strings.Contains(string(finalCodex), "自定义 '程序'") ||
 		strings.Count(string(finalCodex), marker) != 7 {

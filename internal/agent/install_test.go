@@ -50,7 +50,7 @@ func TestHookMergeForOS(t *testing.T) {
 				harness, key string
 				merge        func(map[string]json.RawMessage, string, string, string) error
 			}{
-				{Codex, "hooks", mergeCodex}, {Antigravity, "vibe-coding-light", mergeAntigravity},
+				{Codex, "hooks", mergeCodex}, {Antigravity, "vibe-coding-light", mergeAntigravity}, {ZCode, "hooks", mergeZCode},
 			} {
 				t.Run(test.harness, func(t *testing.T) {
 					path := filepath.Join(t.TempDir(), "hooks.json")
@@ -83,6 +83,15 @@ func TestHookMergeForOS(t *testing.T) {
 						!strings.Contains(string(events[preToolUse]), `"custom": 123`) ||
 						!strings.Contains(string(events["CustomEvent"]), "keep-me") || root["用户分组"] == nil {
 						t.Fatalf("更新未保留用户 Hook 或产生重复条目：%s", next)
+					}
+					if test.harness == ZCode {
+						defaultSocket := install(updated, "")
+						if strings.Contains(defaultSocket, "--socket") || install(updated, "") != defaultSocket {
+							t.Fatalf("省略默认端点后仍有旧命令或重复条目：%s", defaultSocket)
+						}
+						if restored := install(updated, updatedSocket); restored != next {
+							t.Fatalf("恢复自定义端点后的配置有误：%s", restored)
+						}
 					}
 				})
 			}

@@ -67,9 +67,9 @@ Vite 将产物写入 `internal/web/dist`，Go 编译时将整个目录嵌入可�
 仅部署中转时可运行 `go run ./cmd/relay`。统一服务使用相同的 Vibe 协议与 `vibe-agent` 配置。
 
 ```text
-Codex / Antigravity → vibe-agent hook → 本机端点 → vibe-agent daemon
-                                                        ↓ HTTPS PUT
-ESP32 / 查看端 ← GET / SSE ← relay ←──────────────────────┘
+Codex / Antigravity / ZCode → vibe-agent hook → 本机端点 → vibe-agent daemon
+                                                                ↓ HTTPS PUT
+ESP32 / 查看端 ← GET / SSE ← relay ←──────────────────────────────┘
 ```
 
 ## 状态规则
@@ -312,12 +312,53 @@ $agent = Join-Path $env:LOCALAPPDATA 'Programs\vibe-agent\vibe-agent.exe'
 
 Windows 可在另一个 PowerShell 窗口运行 `& $agent install --all`，其中 `$agent` 指向已安装的 `vibe-agent.exe`。生成的 Hook 命令由 `cmd.exe /c` 执行，支持安装路径和端点路径中的空格。若宿主允许配置 Hook Shell，请选择 `cmd.exe`。路径中的 `%` 和 `!` 有环境变量展开语义，请使用其他路径。
 
+`install --all` 自动写入 Codex 和 Antigravity 的 Hook 配置，最后提示 ZCode 的手动配置入口。`print-hooks codex` 和 `print-hooks antigravity` 可分别输出可用的 JSON 配置。
+
 可通过 `--codex-dir`、`--gemini-dir`、`--binary`、`--socket` 指定安装位置和连接参数。重复运行会更新本项目的条目并保留其他 Hook。自定义本机端点时，请让 `daemon`、`install` 和 `status` 使用同一路径。
 
 - **Codex** 写入 `~/.codex/hooks.json`。`SessionStart` 和 `Stop` 设为空闲，`UserPromptSubmit`、`PreToolUse`、`PostToolUse` 设为运行，`SessionEnd` 移除会话。`PermissionRequest` 持续 1.5 秒后才会显示黄灯，期间同一会话的工具或终止事件会取消黄灯。安装器只读检查 `~/.codex/config.toml`，若需要启用，请在已有 `[features]` 表中添加 `hooks = true`，或创建该表。也可在 Codex 的 `/hooks` 中查看并信任新条目。[Codex Hook 说明](https://learn.chatgpt.com/docs/hooks)
 - **Antigravity** 写入 `~/.gemini/config/hooks.json` 的 `vibe-coding-light` 分组。安装的 `PreToolUse` 只匹配 `ask_question`，将会话设为等待并输出 `{"decision":"allow"}`。`allow` 将权限决策交给后续 Hook 或默认策略，工具仍可向用户提问。其他已注册事件输出 `{}`。`PreInvocation`、`PostToolUse` 和 `PostInvocation` 设为运行，`SessionStart` 设为空闲。`Stop` 在 `fullyIdle` 为 `true` 或缺省时设为空闲。`fullyIdle` 为 `false` 时保持运行，详情为空时显示「后台任务运行中」。[Antigravity Hook 说明](https://antigravity.google/docs/hooks/)
 
 Hook 从标准输入读取 JSON，优先采用显式项目名，再尝试提取工作目录的目录名。标题、详情和工具名会过滤常见凭据格式，包括 Bearer、`sk-` 密钥和 secret、token、API key 等赋值。读取输入和向代理转发共用 250 毫秒的预算，输入或连接异常时正常退出。
+
+### 配置 ZCode Desktop 和 CLI
+
+ZCode Hook 支持 macOS ARM64、Linux AMD64 和 Windows AMD64。启动代理后，在 macOS 或 Linux 上打印 Desktop 设置需要的命令。
+
+```sh
+"$HOME/.local/bin/vibe-agent" print-hooks zcode
+```
+
+在 ZCode Desktop 的 `Settings → Hooks` 中分别选择 `SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PermissionRequest`、`PostToolUse`、`PostToolUseFailure`、`Stop`，把输出中对应事件名下方的一整行粘贴为命令并保存。`vibe-agent install zcode` 也可直接打印这七条命令。
+
+**Windows AMD64（PowerShell）**
+
+1. 按上文安装 `vibe-agent.exe`，准备 `%USERPROFILE%\.config\vibe-agent\config.json`。用启动 ZCode Desktop 的同一个账户打开 PowerShell，并保持代理运行。
+
+   ```powershell
+   $agent = Join-Path $env:LOCALAPPDATA 'Programs\vibe-agent\vibe-agent.exe'
+   & $agent daemon
+   ```
+
+2. 在另一个 PowerShell 窗口打印七条 Hook 命令。使用了其他安装路径时，将 `$agent` 改为对应的完整路径。
+
+   ```powershell
+   $agent = Join-Path $env:LOCALAPPDATA 'Programs\vibe-agent\vibe-agent.exe'
+   & $agent print-hooks zcode --os windows --binary $agent
+   ```
+
+3. 打开 ZCode Desktop 的 `Settings → Hooks`，为每个事件添加对应命令，保留路径两侧的双引号。若可以选择 Hook Shell，请选择 `cmd.exe`。默认使用 `%APPDATA%\vibe-agent\daemon.addr` 连接代理。如果用 `daemon --socket` 指定了其他端点，请在打印命令时也传入相同的 `--socket`。
+4. 在 ZCode 中打开一个项目并提交提示，用 `& $agent status --json` 查看 `harness` 为 `zcode` 的会话。使用自定义端点时，查询也需指定同一路径。
+
+在一台机器上为另一台机器生成命令时，可指定 `--os windows`、`--os darwin` 或 `--os linux`，并用 `--binary` 填入目标机器的安装路径。省略 `--binary` 时，跨平台输出使用目标机器 `PATH` 中的 `vibe-agent` 或 `vibe-agent.exe`。可用 `--config` 从可读取的代理配置文件中取出 `socketPath`，其中的路径应符合目标系统。默认端点下会省略 `--socket`，显式指定的端点会写入每条命令。
+
+使用 `hooks.<事件名>` 分组结构的 ZCode CLI 项目，可将 `--zcode-config` 指向该项目使用的 JSON 文件。安装会更新代理自己的七个条目并保留现有 Hook。
+
+```sh
+"$HOME/.local/bin/vibe-agent" install zcode --zcode-config "./zcode-hooks.json"
+```
+
+`SessionStart` 和 `Stop` 设为空闲，提交提示和工具事件设为运行。`PermissionRequest` 在同一会话持续 1.5 秒后显示黄灯，工具开始、完成、失败、提交提示或停止会取消尚未触发的黄灯。`PostToolUseFailure` 在没有自定义详情时显示工具执行失败。代理也接受 `SessionEnd` 来清理会话。缺少会话 ID 时，按归一化工作目录生成稳定标识，工作目录缺失时使用项目名。同一工作目录下没有会话 ID 的事件共用这个标识。ZCode Hook 以退出码 `0` 静默放行。
 
 ### 查看状态
 
@@ -357,4 +398,4 @@ go vet ./...
 go test -race -count=1 ./...
 ```
 
-测试覆盖状态聚合、两套 SSE 鉴权、刷新终态补发与超时、内嵌 SPA 路由、两套 Hook 协议和端到端上报。涉及配置文件和 Socket 的测试使用 `t.TempDir()` 创建隔离目录。
+测试覆盖状态聚合、两套 SSE 鉴权、刷新终态补发与超时、内嵌 SPA 路由、三套 Hook 协议和端到端上报。涉及配置文件和 Socket 的测试使用 `t.TempDir()` 创建隔离目录。

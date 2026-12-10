@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -36,34 +37,111 @@ func TestPermissionDebounce(t *testing.T) {
 }
 
 func TestCancelPermission(t *testing.T) {
-	for _, name := range []string{preToolUse, postToolUse, stop, sessionEnd, userPromptSubmit} {
-		t.Run(name, func(t *testing.T) {
-			now := time.Unix(1796700000, 0)
-			table := make(sessionTable)
-			begin := Event{Harness: Codex, SessionID: "same", Name: sessionStart, Title: "会话标题"}
-			key := sessionKey{harness: Codex, id: "same"}
-			table.apply(begin, now)
-			table.apply(Event{Harness: Codex, SessionID: "same", Name: permissionRequest}, now)
-			table.apply(Event{Harness: Codex, SessionID: "same", Name: name}, now.Add(500*time.Millisecond))
-			if changed, _ := table.advance(now.Add(permissionDelay)); changed {
-				t.Fatal("已取消的授权请求触发了黄灯")
-			}
-			entry, found := table[key]
-			switch name {
-			case sessionEnd:
-				if found {
-					t.Fatal("结束的会话仍存在")
+	for _, harness := range []string{Codex, ZCode} {
+		events := []string{preToolUse, postToolUse, stop, sessionEnd, userPromptSubmit}
+		if harness == ZCode {
+			events = append(events, postToolUseFailure)
+		}
+		for _, name := range events {
+			t.Run(harness+"/"+name, func(t *testing.T) {
+				now := time.Unix(1796700000, 0)
+				table := make(sessionTable)
+				begin := Event{Harness: harness, SessionID: "same", Name: sessionStart, Title: "会话标题"}
+				key := sessionKey{harness: harness, id: "same"}
+				table.apply(begin, now)
+				table.apply(Event{Harness: harness, SessionID: "same", Name: permissionRequest}, now)
+				table.apply(Event{Harness: harness, SessionID: "same", Name: name}, now.Add(500*time.Millisecond))
+				if changed, _ := table.advance(now.Add(permissionDelay)); changed {
+					t.Fatal("已取消的授权请求触发了黄灯")
 				}
-			case stop:
-				if entry.agent.State != model.StateIdle || entry.agent.Title != begin.Title {
-					t.Fatalf("停止后的会话有误，得到 %+v", entry.agent)
+				entry, found := table[key]
+				switch name {
+				case sessionEnd:
+					if found {
+						t.Fatal("结束的会话仍存在")
+					}
+				case stop:
+					if entry.agent.State != model.StateIdle || entry.agent.Title != begin.Title {
+						t.Fatalf("停止后的会话有误，得到 %+v", entry.agent)
+					}
+				default:
+					if entry.agent.State != model.StateRunning {
+						t.Fatalf("事件 %s 后未恢复运行，得到 %+v", name, entry.agent)
+					}
 				}
-			default:
-				if entry.agent.State != model.StateRunning {
-					t.Fatalf("事件 %s 后未恢复运行，得到 %+v", name, entry.agent)
-				}
-			}
-		})
+			})
+		}
+	}
+}
+
+func TestZCodeSessionEvents(t *testing.T) {
+	now := time.Unix(1796700000, 0)
+	table := make(sessionTable)
+	key := sessionKey{harness: ZCode, id: "z"}
+	apply := func(name string, at time.Time) bool {
+		t.Helper()
+		event := Event{Harness: key.harness, SessionID: key.id, Name: name}
+		if !event.supported() {
+			t.Fatalf("ZCode 不支持事件 %s", name)
+		}
+		return table.apply(event, at)
+	}
+	for _, test := range []struct {
+		name string
+		want model.State
+	}{
+		{sessionStart, model.StateIdle},
+		{userPromptSubmit, model.StateRunning},
+		{preToolUse, model.StateRunning},
+	} {
+		apply(test.name, now)
+		if got := table[key].agent.State; got != test.want {
+			t.Fatalf("%s 后状态为 %s，期望 %s", test.name, got, test.want)
+		}
+	}
+	if apply(permissionRequest, now) || table[key].agent.State != model.StateRunning {
+		t.Fatal("授权事件立即改变了运行状态")
+	}
+	due := now.Add(1500 * time.Millisecond)
+	if changed, next := table.advance(due.Add(-time.Millisecond)); changed || next != due {
+		t.Fatalf("防抖提前触发或期限有误，改变 %t，下次 %v", changed, next)
+	}
+	if changed, _ := table.advance(due); !changed || table[key].agent.State != model.StateWaitingInput || table[key].agent.Detail != "等待工具授权" {
+		t.Fatalf("防抖到期后的会话有误，得到 %+v", table[key])
+	}
+	apply(postToolUse, due.Add(time.Second))
+	if got := table[key].agent.State; got != model.StateRunning {
+		t.Fatalf("工具完成后状态为 %s", got)
+	}
+	apply(postToolUseFailure, due.Add(2*time.Second))
+	if got := table[key].agent; got.State != model.StateRunning || got.Detail != "工具执行失败" {
+		t.Fatalf("工具失败后的会话有误，得到 %+v", got)
+	}
+	apply(stop, due.Add(3*time.Second))
+	if got := table[key].agent.State; got != model.StateIdle {
+		t.Fatalf("停止后状态为 %s", got)
+	}
+	if !apply(sessionEnd, due.Add(4*time.Second)) || len(table) != 0 {
+		t.Fatalf("会话结束后仍有会话，得到 %+v", table)
+	}
+	if (Event{Harness: Codex, Name: postToolUseFailure}).supported() || (Event{Harness: ZCode, Name: preInvocation}).supported() {
+		t.Fatal("接受了来源不支持的事件")
+	}
+}
+
+func TestZCodeToolFailureDetail(t *testing.T) {
+	for _, test := range []struct{ tool, detail, want string }{
+		{"Bash", "", "工具 Bash 执行失败"},
+		{"", "", "工具执行失败"},
+		{"Bash", "命令退出码 1", "命令退出码 1"},
+		{strings.Repeat("工", model.MaxDetail), "", "工具 " + strings.Repeat("工", model.MaxDetail-8) + " 执行失败"},
+	} {
+		event := Event{Harness: ZCode, SessionID: "z", Name: postToolUseFailure, ToolName: test.tool, Detail: test.detail}
+		table := make(sessionTable)
+		table.apply(event, time.Unix(1796700000, 0))
+		if got := table[sessionKey{harness: ZCode, id: "z"}].agent; got.State != model.StateRunning || got.Detail != test.want {
+			t.Errorf("工具失败后的会话为 %+v，期望详情 %q", got, test.want)
+		}
 	}
 }
 
