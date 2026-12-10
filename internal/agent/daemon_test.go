@@ -29,7 +29,7 @@ func TestDaemonRelay(t *testing.T) {
 	}).Handler())
 	config := Config{
 		RelayURL: base, Token: "ingest-test", DeviceID: "编译机 1",
-		DeviceName: " 开发机\n甲 ", SocketPath: filepath.Join(t.TempDir(), "s"),
+		DeviceName: " 开发机\n甲 ", SocketPath: filepath.Join(t.TempDir(), "s"), DSHSessionsDir: "off",
 	}
 	d, err := newDaemon(config, log.New(io.Discard, "", 0))
 	if err != nil {

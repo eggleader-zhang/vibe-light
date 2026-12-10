@@ -22,6 +22,7 @@ const (
 	Codex       = "codex"
 	Antigravity = "antigravity"
 	ZCode       = "zcode"
+	DSH         = "dsh"
 
 	sessionStart       = "SessionStart"
 	preToolUse         = "PreToolUse"
@@ -100,7 +101,9 @@ func RunHook(parent context.Context, options HookOptions, input io.Reader, outpu
 
 // runHook 将读取输入、解析配置和本地请求限制在同一个时间预算内。
 func runHook(parent context.Context, options HookOptions, input io.Reader, output io.Writer, forward func(context.Context, Event)) {
-	if options.Harness != Codex && options.Harness != Antigravity && options.Harness != ZCode {
+	switch options.Harness {
+	case Codex, Antigravity, ZCode, DSH:
+	default:
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, hookTimeout)
@@ -186,6 +189,8 @@ func readHook(options HookOptions, input io.Reader) Event {
 				event.SessionID = fmt.Sprintf("%s-%x", ZCode, sum[:8])
 			}
 		}
+	} else if event.Project == "" && event.Harness == DSH {
+		event.Project, _ = zcodeLocation(cwd)
 	} else if event.Project == "" && cwd != "" {
 		event.Project = filepath.Base(cwd)
 	}
@@ -252,12 +257,12 @@ func firstText(values ...string) string {
 
 func (e Event) supported() bool {
 	switch e.Harness {
-	case Codex, ZCode:
+	case Codex, ZCode, DSH:
 		switch e.Name {
 		case sessionStart, preToolUse, postToolUse, userPromptSubmit, permissionRequest, stop, sessionEnd:
 			return true
 		case postToolUseFailure:
-			return e.Harness == ZCode
+			return e.Harness != Codex
 		}
 	case Antigravity:
 		switch e.Name {

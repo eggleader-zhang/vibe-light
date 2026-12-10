@@ -29,7 +29,7 @@ func TestLoadAgentConfig(t *testing.T) {
 	env := map[string]string{"VIBE_TOKEN": "env", "VIBE_DEVICE_NAME": "环境名称", "VIBE_SOCKET_PATH": envSocket}
 	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 	config, err := loadConfig(configPath, true, defaults, lookup)
-	if want := (Config{contents.RelayURL, "env", "default", "环境名称", envSocket}); err != nil || config != want {
+	if want := (Config{RelayURL: contents.RelayURL, Token: "env", DeviceID: "default", DeviceName: "环境名称", SocketPath: envSocket}); err != nil || config != want {
 		t.Fatalf("配置优先级有误，得到 %+v，错误 %v", config, err)
 	}
 	t.Setenv("VIBE_CONFIG", configPath)

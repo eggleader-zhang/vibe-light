@@ -67,7 +67,8 @@ Vite 将产物写入 `internal/web/dist`，Go 编译时将整个目录嵌入可�
 仅部署中转时可运行 `go run ./cmd/relay`。统一服务使用相同的 Vibe 协议与 `vibe-agent` 配置。
 
 ```text
-Codex / Antigravity / ZCode → vibe-agent hook → 本机端点 → vibe-agent daemon
+Codex / Antigravity / ZCode → vibe-agent hook → 本机端点 ─┐
+DeepSeek Harness → 本机会话日志 ─────────────────────────┴→ vibe-agent daemon
                                                                 ↓ HTTPS PUT
 ESP32 / 查看端 ← GET / SSE ← relay ←──────────────────────────────┘
 ```
@@ -286,6 +287,7 @@ go build -o bin/vibe-agent ./cmd/vibe-agent
 | `deviceId` | `VIBE_DEVICE_ID` | `--device-id` | 主机名生成的标识 |
 | `deviceName` | `VIBE_DEVICE_NAME` | `--device-name` | 主机名 |
 | `socketPath` | `VIBE_SOCKET_PATH` | `--socket` | macOS 和 Linux 为 `/tmp/vibe-agent.sock`，Windows 为 `%APPDATA%\vibe-agent\daemon.addr`，配置目录不可用时回退到系统临时目录 |
+| `dshSessionsDir` | `VIBE_DSH_SESSIONS_DIR` | `--dsh-sessions-dir` | `$DSH_HOME/sessions`，未设置 `DSH_HOME` 时使用用户主目录下的 `.dsh/sessions` |
 
 macOS 和 Linux 使用权限为 `0600` 的 Unix Socket。Windows 仅监听 `127.0.0.1` 的随机端口，自动创建端点文件目录。`hook` 和 `status` 从该文件读取地址与本机鉴权令牌，请与 `daemon` 使用同一账户运行。
 
@@ -360,6 +362,16 @@ ZCode Hook 支持 macOS ARM64、Linux AMD64 和 Windows AMD64。启动代理后�
 
 `SessionStart` 和 `Stop` 设为空闲，提交提示和工具事件设为运行。`PermissionRequest` 在同一会话持续 1.5 秒后显示黄灯，工具开始、完成、失败、提交提示或停止会取消尚未触发的黄灯。`PostToolUseFailure` 在没有自定义详情时显示工具执行失败。代理也接受 `SessionEnd` 来清理会话。缺少会话 ID 时，按归一化工作目录生成稳定标识，工作目录缺失时使用项目名。同一工作目录下没有会话 ID 的事件共用这个标识。ZCode Hook 以退出码 `0` 静默放行。
 
+### DeepSeek Harness（Desktop / CLI / Web）零配置接入
+
+在 macOS ARM64、Linux AMD64 或 Windows AMD64 上启动 `vibe-agent daemon`，即可追踪写入本机会话目录的 DeepSeek Harness Desktop、CLI 和 Web 会话。代理每 500 毫秒扫描一次 `$DSH_HOME/sessions`，未设置 `DSH_HOME` 时使用用户主目录下的 `.dsh/sessions`。目录尚未创建时，代理会继续运行并自动发现之后出现的会话。
+
+使用自定义会话目录时，可在启动时传入 `vibe-agent daemon --dsh-sessions-dir "会话目录"`，设置环境变量 `VIBE_DSH_SESSIONS_DIR`，或在 `config.json` 中填写 `"dshSessionsDir"`。将任一配置来源的值设为 `off`、`disabled` 或 `none` 可关闭监听，大小写和首尾空白均可忽略。
+
+代理增量读取 `<会话目录>/*/session-*/session.*.jsonl.zstd` 和同名的明文 `.jsonl`，启动时只重放最近 30 分钟修改过的文件。运行和空闲超时按最后事件时间计算。等待授权或回答、后台任务、会话标题和项目名都会反映在状态中，内部子代理会话会被过滤。上报仅使用脱敏后的会话元数据和状态摘要，提示正文和工具参数原文保留在本机。
+
+运行 `vibe-agent status` 或 `vibe-agent status --json` 可查看 `harness` 为 `dsh` 的会话。已有 Hook 桥接时，也可通过 `vibe-agent hook --harness dsh --event <事件名>` 从标准输入转发标准 Hook 事件。
+
 ### 查看状态
 
 ```sh
@@ -398,4 +410,4 @@ go vet ./...
 go test -race -count=1 ./...
 ```
 
-测试覆盖状态聚合、两套 SSE 鉴权、刷新终态补发与超时、内嵌 SPA 路由、三套 Hook 协议和端到端上报。涉及配置文件和 Socket 的测试使用 `t.TempDir()` 创建隔离目录。
+测试覆盖状态聚合、两套 SSE 鉴权、刷新终态补发与超时、内嵌 SPA 路由、Hook 协议、DeepSeek Harness 增量重放和端到端上报。涉及配置文件、会话日志和 Socket 的测试使用 `t.TempDir()` 创建隔离目录。

@@ -73,6 +73,16 @@ func printVersion(args []string, output io.Writer) error {
 }
 
 func runDaemon(args []string, configPath string, stderr io.Writer) error {
+	config, err := loadDaemonConfig(args, configPath, stderr)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return agent.RunDaemon(ctx, config, log.New(stderr, "", log.LstdFlags))
+}
+
+func loadDaemonConfig(args []string, configPath string, stderr io.Writer) (agent.Config, error) {
 	set := flags("daemon", stderr)
 	set.StringVar(&configPath, "config", configPath, "代理配置文件路径")
 	set.String("relay-url", "", "中转服务基址")
@@ -80,28 +90,28 @@ func runDaemon(args []string, configPath string, stderr io.Writer) error {
 	set.String("device-id", "", "设备标识")
 	set.String("device-name", "", "设备显示名称")
 	set.String("socket", "", "本机端点路径")
+	set.String("dsh-sessions-dir", "", "DeepSeek Harness 会话目录，填 off 关闭监听")
 	if err := parseFlags(set, args); err != nil {
-		return err
+		return agent.Config{}, err
 	}
 	config, err := agent.LoadConfig(configPath)
 	if err != nil {
-		return err
+		return agent.Config{}, err
 	}
 	destinations := map[string]*string{
-		"relay-url":   &config.RelayURL,
-		"token":       &config.Token,
-		"device-id":   &config.DeviceID,
-		"device-name": &config.DeviceName,
-		"socket":      &config.SocketPath,
+		"relay-url":        &config.RelayURL,
+		"token":            &config.Token,
+		"device-id":        &config.DeviceID,
+		"device-name":      &config.DeviceName,
+		"socket":           &config.SocketPath,
+		"dsh-sessions-dir": &config.DSHSessionsDir,
 	}
 	set.Visit(func(entry *flag.Flag) {
 		if destination := destinations[entry.Name]; destination != nil {
 			*destination = entry.Value.String()
 		}
 	})
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return agent.RunDaemon(ctx, config, log.New(stderr, "", log.LstdFlags))
+	return config, nil
 }
 
 func runHook(args []string, configPath string, input io.Reader, output io.Writer) {

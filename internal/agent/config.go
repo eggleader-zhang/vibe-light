@@ -16,11 +16,12 @@ import (
 const DefaultSocket = "/tmp/vibe-agent.sock"
 
 type Config struct {
-	RelayURL   string `json:"relayUrl"`
-	Token      string `json:"token"`
-	DeviceID   string `json:"deviceId"`
-	DeviceName string `json:"deviceName"`
-	SocketPath string `json:"socketPath"`
+	RelayURL       string `json:"relayUrl"`
+	Token          string `json:"token"`
+	DeviceID       string `json:"deviceId"`
+	DeviceName     string `json:"deviceName"`
+	SocketPath     string `json:"socketPath"`
+	DSHSessionsDir string `json:"dshSessionsDir"`
 }
 
 func DefaultConfig() Config {
@@ -77,11 +78,12 @@ func loadConfig(path string, required bool, config Config, lookup func(string) (
 		}
 	}
 	env := map[string]*string{
-		"VIBE_RELAY_URL":   &config.RelayURL,
-		"VIBE_TOKEN":       &config.Token,
-		"VIBE_DEVICE_ID":   &config.DeviceID,
-		"VIBE_DEVICE_NAME": &config.DeviceName,
-		"VIBE_SOCKET_PATH": &config.SocketPath,
+		"VIBE_RELAY_URL":        &config.RelayURL,
+		"VIBE_TOKEN":            &config.Token,
+		"VIBE_DEVICE_ID":        &config.DeviceID,
+		"VIBE_DEVICE_NAME":      &config.DeviceName,
+		"VIBE_SOCKET_PATH":      &config.SocketPath,
+		"VIBE_DSH_SESSIONS_DIR": &config.DSHSessionsDir,
 	}
 	for key, destination := range env {
 		if value, ok := lookup(key); ok {
@@ -89,6 +91,24 @@ func loadConfig(path string, required bool, config Config, lookup func(string) (
 		}
 	}
 	return config, nil
+}
+
+func (c Config) dshSessionsDir() string {
+	switch strings.ToLower(strings.TrimSpace(c.DSHSessionsDir)) {
+	case "off", "disabled", "none":
+		return ""
+	case "":
+		if home := os.Getenv("DSH_HOME"); home != "" {
+			return filepath.Join(home, "sessions")
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		return filepath.Join(home, ".dsh", "sessions")
+	default:
+		return filepath.Clean(c.DSHSessionsDir)
+	}
 }
 
 // ResolveSocket 返回查询和 Hook 使用的本机端点路径。

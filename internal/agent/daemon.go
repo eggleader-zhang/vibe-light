@@ -104,6 +104,14 @@ func (d *daemon) serve(ctx context.Context, listener *localListener, client *htt
 		defer workers.Done()
 		d.runReports(ctx, client, reportHeartbeat)
 	}()
+	if dir := d.config.dshSessionsDir(); dir != "" {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			watcher := dshWatcher{dir: dir, publish: d.receiveDSH}
+			watcher.run(ctx, dshPollInterval)
+		}()
+	}
 	stopped := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
@@ -154,6 +162,20 @@ func (d *daemon) receiveEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	wake(d.reschedule)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (d *daemon) receiveDSH(update dshUpdate) {
+	d.mu.Lock()
+	now := time.Now()
+	changed := d.sessions.applyDSH(update, now)
+	if changed {
+		d.updatedAt = now.Unix()
+	}
+	d.mu.Unlock()
+	if changed {
+		wake(d.reportWake)
+	}
+	wake(d.reschedule)
 }
 
 func (d *daemon) receiveStatus(w http.ResponseWriter, r *http.Request) {
