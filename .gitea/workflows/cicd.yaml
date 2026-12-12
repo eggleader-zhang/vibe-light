@@ -108,21 +108,26 @@ jobs:
             # 手工验证其他分支时仍执行完整构建。
             printf 'VERSION=dev\n' >> "$GITHUB_ENV"
           fi
+          work_volume="vibe-light-work-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}"
+          printf 'WORK_VOLUME=%s\n' "$work_volume" >> "$GITHUB_ENV"
 
       - name: 校验 Go 代码并交叉编译三端引擎
         shell: bash
         run: |
           set -euo pipefail
+          # Runner 运行在容器内（Docker-out-of-Docker），通过命名卷在容器间共享源码与产物。
+          docker volume rm -f "$WORK_VOLUME" >/dev/null 2>&1 || true
+          git archive --format=tar HEAD | docker run --rm -i \
+            -v "$WORK_VOLUME:/workspace" \
+            golang:1.26 sh -ec 'tar -xf - -C /workspace'
           docker run --rm -i --network host \
-            -v "$PWD:/workspace" -w /workspace \
+            -v "$WORK_VOLUME:/workspace" -w /workspace \
             -v home-hub-cloud-go-mod:/go/pkg/mod \
             -v home-hub-cloud-go-build:/root/.cache/go-build \
             --env GOCACHE=/root/.cache/go-build --env VERSION \
-            --env HOST_UID="$(id -u)" --env HOST_GID="$(id -g)" \
             --env HTTP_PROXY --env HTTPS_PROXY --env NO_PROXY \
             --env http_proxy --env https_proxy --env no_proxy \
             golang:1.26 bash -euo pipefail <<'SH'
-          trap 'chown -R "$HOST_UID:$HOST_GID" /workspace/dist 2>/dev/null || true' EXIT
           cd agent
           CGO_ENABLED=1 go vet ./...
           CGO_ENABLED=1 go test -race -count=1 ./...
@@ -136,16 +141,14 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm -i --network host \
-            -v "$PWD:/workspace" -w /workspace \
+            -v "$WORK_VOLUME:/workspace" -w /workspace \
             -v vibe-light-npm-cache:/root/.npm \
             -v vibe-light-electron-cache:/root/.cache/electron \
             -v vibe-light-eb-cache:/root/.cache/electron-builder \
-            --env HOST_UID="$(id -u)" --env HOST_GID="$(id -g)" \
             --env HTTP_PROXY --env HTTPS_PROXY --env NO_PROXY \
             --env http_proxy --env https_proxy --env no_proxy \
             --env ELECTRON_GET_USE_PROXY=true --env VERSION \
             electronuserland/builder:22-wine bash -euo pipefail <<'SH'
-          trap 'rm -rf /workspace/desktop/node_modules /workspace/desktop/dist /workspace/desktop/release /workspace/desktop/resources/bin /workspace/desktop/.work; chown -R "$HOST_UID:$HOST_GID" /workspace/dist 2>/dev/null || true' EXIT
           # 契约测试按 Node 的平台和架构查找引擎，路径缺失时会跳过测试。
           scripts/build_desktop.sh "$VERSION" --prepare-only
           cd desktop
@@ -160,6 +163,10 @@ jobs:
           cd ..
           scripts/build_desktop.sh "$VERSION"
           SH
+          rm -rf dist/release
+          mkdir -p dist/release
+          docker run --rm -v "$WORK_VOLUME:/workspace:ro" \
+            golang:1.26 tar -cf - -C /workspace/dist/release . | tar -xf - -C dist/release
 
       - name: 发布 Vibe Light 到 Gitea Releases
         if: steps.checkout.outputs.publish == 'true'
@@ -167,3 +174,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/publish_gitea_release.sh
+
+      - name: 清理临时构建卷
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${WORK_VOLUME:-}" ]]; then
+            docker volume rm -f "$WORK_VOLUME" >/dev/null 2>&1 || true
+          fi
