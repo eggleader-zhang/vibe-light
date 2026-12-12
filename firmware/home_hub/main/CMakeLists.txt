@@ -1,0 +1,46 @@
+idf_component_register(
+    SRCS
+        "assets/brand_icons.c"
+        "assets/cjk_fonts.c"
+        "ai_usage_model.c"
+        "ai_usage_store.c"
+        "ai_usage_snapshot.c"
+        "ai_usage_presentation.c"
+        "ai_usage_view_state.c"
+        "ai_usage_widgets.c"
+        "app_main.c"
+        "home_hub_cloud.c"
+        "home_hub_cloud_stream.c"
+        "home_hub_json.c"
+        "motion_sensor.c"
+        "orientation_filter.c"
+        "power_manager.c"
+        "screen_idle.c"
+        "screen_manager.c"
+        "screen_rotation.c"
+        "ui_shell.c"
+        "usb_screen.c"
+        "usb_touch.c"
+        "vibe_light_model.c"
+        "wireless_manager.c"
+    INCLUDE_DIRS "." "assets"
+    PRIV_REQUIRES
+        esp_driver_gpio
+        esp_driver_i2c
+        esp_app_format
+        mbedtls
+        esp_event
+        esp_http_client
+        esp_netif
+        esp_partition
+        esp_pm
+        esp_system
+        esp_wifi
+        esptool_py
+        nvs_flash
+        spi_flash
+        spiffs
+        tcp_transport
+        json
+)
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)

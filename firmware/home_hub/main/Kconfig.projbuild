@@ -1,0 +1,18 @@
+menu "Home Hub diagnostics"
+
+    config HOME_HUB_UI_DIAGNOSTICS
+        bool "Log UI progress and capture stalled task backtraces"
+        default n
+        help
+            Observe manual touch, rotation and cloud synchronization without
+            automatically navigating or restarting the board.
+
+    config HOME_HUB_UI_STRESS_TEST
+        bool "Run the on-device UI stress test"
+        default n
+        help
+            Exercise the real panel with repeated rotations, navigation,
+            subscription page rebuilds and scrolling using the current snapshot.
+            For diagnostic firmware only.
+
+endmenu

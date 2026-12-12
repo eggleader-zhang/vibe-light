@@ -1,0 +1,604 @@
+{
+  "schemaVersion": 2,
+  "snapshotId": 100,
+  "generatedAt": 1800000000,
+  "subscriptions": [
+    {
+      "providerId": "openai.codex.personal",
+      "accountId": "personal",
+      "name": "ChatGPT / Very long subscription account name",
+      "status": "ok",
+      "source": "demo",
+      "lastUpdatedAt": 1799999920,
+      "message": "Available quota; amounts and limits shown separately",
+      "limits": [
+        {
+          "windowId": "model_0",
+          "label": "Model 1 / very long shared quota window name",
+          "windowKind": "rolling",
+          "remaining": 5,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 5,
+          "resetAt": 1800003600,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0.05% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Codex"
+          },
+          "poolId": "pool_0"
+        },
+        {
+          "windowId": "model_1",
+          "label": "Model 2 / very long shared quota window name",
+          "windowKind": "rolling",
+          "remaining": 1316,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 1316,
+          "resetAt": 1800007200,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "13.16% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Codex"
+          },
+          "poolId": "pool_0"
+        },
+        {
+          "windowId": "model_2",
+          "label": "Model 3 / very long shared quota window name",
+          "windowKind": "rolling",
+          "remaining": 2627,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 2627,
+          "resetAt": 1800010800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "26.27% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "Code review"
+          },
+          "poolId": "pool_1"
+        },
+        {
+          "windowId": "model_3",
+          "label": "Model 4 / very long shared quota window name",
+          "windowKind": "rolling",
+          "remaining": 3938,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 3938,
+          "resetAt": 1800014400,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "39.38% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "Code review"
+          },
+          "poolId": "pool_1"
+        },
+        {
+          "windowId": "model_4",
+          "label": "Model 5 / very long shared quota window name",
+          "windowKind": "rolling",
+          "remaining": 5249,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 5249,
+          "resetAt": 1800018000,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "52.49% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "Reasoning"
+          },
+          "poolId": "pool_2"
+        },
+        {
+          "windowId": "model_5",
+          "label": "Model 6 / very long shared quota window name",
+          "windowKind": "rolling",
+          "remaining": 6560,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 6560,
+          "resetAt": 1800021600,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "65.6% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "Reasoning"
+          },
+          "poolId": "pool_2"
+        },
+        {
+          "windowId": "model_6",
+          "label": "Model 7 / very long shared quota window name",
+          "windowKind": "rolling",
+          "remaining": 7871,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 7871,
+          "resetAt": 1800025200,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "78.71% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "Image generation"
+          },
+          "poolId": "pool_3"
+        },
+        {
+          "windowId": "model_7",
+          "label": "Model 8 / very long shared quota window name",
+          "windowKind": "informational",
+          "remaining": 9182,
+          "limit": 10000,
+          "unit": "status",
+          "percentRemainingBp": 9182,
+          "resetAt": 1800028800,
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "Included in the subscription plan. See web console for details.",
+            "kind": "text",
+            "role": "info",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "Additional information"
+          },
+          "poolId": "pool_3"
+        }
+      ],
+      "omittedWindows": 12
+    },
+    {
+      "providerId": "kimi.coding_plan.personal",
+      "accountId": "personal",
+      "name": "Kimi Coding Plan / Allegretto",
+      "status": "ok",
+      "source": "demo",
+      "lastUpdatedAt": 1799999920,
+      "message": "Available quota; amounts and limits shown separately",
+      "limits": [
+        {
+          "windowId": "monthly",
+          "label": "Shared monthly quota",
+          "windowKind": "rolling",
+          "remaining": 7300,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 7300,
+          "resetAt": 1800720000,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "73% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": true,
+            "groupTitle": "Kimi Coding Plan"
+          }
+        },
+        {
+          "windowId": "coding",
+          "label": "Monthly coding quota",
+          "windowKind": "rolling",
+          "remaining": 1800,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 1800,
+          "resetAt": 1800720000,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "18% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Available",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Kimi Coding Plan"
+          }
+        },
+        {
+          "windowId": "extra",
+          "label": "Available balance",
+          "windowKind": "prepaid",
+          "remaining": 0,
+          "unit": "cents",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "8.50 CNY",
+            "kind": "amount",
+            "role": "balance",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "Balances",
+            "amount": "8.50",
+            "currency": "CNY"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    },
+    {
+      "providerId": "opencode.go.work",
+      "accountId": "personal",
+      "name": "OpenCode Go Plus / Work",
+      "status": "rate_limited",
+      "source": "demo",
+      "lastUpdatedAt": 1799999920,
+      "message": "5-hour quota exhausted; waiting for reset",
+      "limits": [
+        {
+          "windowId": "5h",
+          "label": "5-hour limit",
+          "windowKind": "rolling",
+          "remaining": 0,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 0,
+          "resetAt": 1800002700,
+          "status": "rate_limited",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Limited",
+            "tone": "danger",
+            "overview": true,
+            "groupTitle": "OpenCode Go"
+          }
+        },
+        {
+          "windowId": "weekly",
+          "label": "Weekly limit",
+          "windowKind": "rolling",
+          "remaining": 6400,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 6400,
+          "resetAt": 1800180000,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "64% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": true,
+            "groupTitle": "OpenCode Go"
+          }
+        },
+        {
+          "windowId": "monthly",
+          "label": "Monthly limit",
+          "windowKind": "rolling",
+          "remaining": 7500,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 7500,
+          "resetAt": 1801080000,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "75% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "OpenCode Go"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    },
+    {
+      "providerId": "xai.grok.personal",
+      "accountId": "personal",
+      "name": "Grok / SuperGrok",
+      "status": "ok",
+      "source": "demo",
+      "lastUpdatedAt": 1799999920,
+      "message": "Some model pools limited; other pools available",
+      "limits": [
+        {
+          "windowId": "grok_4",
+          "label": "Grok 4",
+          "windowKind": "rolling",
+          "remaining": 9200,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 9200,
+          "resetAt": 1800018000,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "92% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": true,
+            "groupTitle": "Grok 4"
+          },
+          "poolId": "grok_4"
+        },
+        {
+          "windowId": "grok_4_expert",
+          "label": "Grok 4 Expert",
+          "windowKind": "rolling",
+          "remaining": 9200,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 9200,
+          "resetAt": 1800018000,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "92% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "Grok 4"
+          },
+          "poolId": "grok_4"
+        },
+        {
+          "windowId": "reasoning",
+          "label": "Reasoning",
+          "windowKind": "rolling",
+          "remaining": 0,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 0,
+          "resetAt": 1800025200,
+          "status": "rate_limited",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Limited",
+            "tone": "danger",
+            "overview": true,
+            "groupTitle": "Reasoning"
+          },
+          "poolId": "reasoning"
+        },
+        {
+          "windowId": "image",
+          "label": "Image generation",
+          "windowKind": "rolling",
+          "remaining": 4200,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 4200,
+          "resetAt": 1800043200,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "42% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": false,
+            "groupTitle": "Image generation"
+          },
+          "poolId": "images"
+        }
+      ],
+      "omittedWindows": 5
+    },
+    {
+      "providerId": "deepseek.api.personal",
+      "accountId": "personal",
+      "name": "DeepSeek API / Personal",
+      "status": "ok",
+      "source": "demo",
+      "lastUpdatedAt": 1799999920,
+      "message": "Exact wallet balance; no percentage progress",
+      "limits": [
+        {
+          "windowId": "balance",
+          "label": "Available balance",
+          "windowKind": "prepaid",
+          "remaining": 0,
+          "unit": "cents",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0.0001 CNY",
+            "kind": "amount",
+            "role": "balance",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": true,
+            "groupTitle": "Balances",
+            "amount": "0.0001",
+            "currency": "CNY"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    },
+    {
+      "providerId": "ollama.cloud.personal",
+      "accountId": "personal",
+      "name": "Ollama Cloud / Pro",
+      "status": "ok",
+      "source": "demo",
+      "lastUpdatedAt": 1799999920,
+      "message": "Available quota; amounts and limits shown separately",
+      "limits": [
+        {
+          "windowId": "session",
+          "label": "Session usage",
+          "windowKind": "rolling",
+          "remaining": 8700,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 8700,
+          "resetAt": 1800014400,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "87% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": true,
+            "groupTitle": "Ollama"
+          }
+        },
+        {
+          "windowId": "credits",
+          "label": "Extra credits",
+          "windowKind": "prepaid",
+          "remaining": 0,
+          "unit": "credits",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": true,
+          "display": {
+            "valueText": "Unlimited",
+            "kind": "status",
+            "role": "balance",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": true,
+            "groupTitle": "Balances"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    },
+    {
+      "providerId": "openai.codex.work",
+      "accountId": "work",
+      "name": "ChatGPT Pro / 工作账号",
+      "status": "ok",
+      "source": "demo",
+      "lastUpdatedAt": 1799999920,
+      "message": "工作账号的用量已同步",
+      "limits": [
+        {
+          "windowId": "5h",
+          "label": "5-hour limit",
+          "windowKind": "rolling",
+          "remaining": 20,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 20,
+          "resetAt": 1800003600,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0.2% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Available",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Codex"
+          }
+        },
+        {
+          "windowId": "7d",
+          "label": "Weekly limit",
+          "windowKind": "rolling",
+          "remaining": 2700,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 2700,
+          "resetAt": 1800172800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "27% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Available",
+            "tone": "success",
+            "overview": true,
+            "groupTitle": "Codex"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    }
+  ]
+}

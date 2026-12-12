@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Home Hub 界面预览</title><link rel="stylesheet" href="/style.css"></head>
+<body><main>
+<header><div class="brand"><span class="brand-icon">H</span><div><h1>Home Hub <span>界面预览</span></h1><p>模拟数据 · 点击、拖动屏幕即可操作</p></div></div><a class="screenshot" href="/screenshot.png" download="Home-Hub-界面.png">保存截图 ↗</a></header>
+<div class="workspace"><section class="preview" aria-label="设备预览">
+<div class="preview-caption"><span id="running" class="pill">正在启动</span><span>480 × 480</span></div>
+<div class="device"><img id="screen" src="/frame.png" alt="Home Hub 实时屏幕，点击或拖动即可操作" draggable="false" tabindex="0"><div id="closed" hidden>预览程序已关闭</div></div>
+<div class="hardware"><button data-key="left" aria-label="降低亮度"><span>−</span>亮度</button><button data-key="lock" class="power" aria-label="锁屏或唤醒"><span>⏻</span>锁屏 / 唤醒</button><button data-key="right" aria-label="提高亮度"><span>＋</span>亮度</button></div>
+<p class="hint">拖动或滚轮查看列表 · 点服务图标尝试刷新</p></section>
+<aside><section class="control"><div class="section-top"><h2>示例数据</h2><span class="count" id="count">8 个账号</span></div><p class="subtle">切换场景，查看不同状态下的显示效果。</p><div class="scenarios" role="group" aria-label="示例场景">
+<button data-scenario="mixed" aria-pressed="true"><strong>综合示例</strong><small>七家服务、多账号、余额与额度池</small></button>
+<button data-scenario="limited" aria-pressed="false"><strong>额度耗尽</strong><small>限流提醒与重置时间</small></button>
+<button data-scenario="auth" aria-pressed="false"><strong>需要登录</strong><small>登录失效与已保存的额度</small></button>
+<button data-scenario="stale" aria-pressed="false"><strong>旧缓存</strong><small>查询失败、重置时间已过</small></button>
+<button data-scenario="stress" aria-pressed="false"><strong>长文本与多模型</strong><small>八个窗口、长名称、更多额度提示</small></button>
+<button data-scenario="empty" aria-pressed="false"><strong>暂无账号</strong><small>尚未同步数据的空白状态</small></button></div></section>
+<section class="control connection"><h2>刷新体验</h2><label class="switch-row"><span>云端在线</span><input id="cloud" type="checkbox" checked role="switch" aria-label="云端在线"></label><label class="outcome" for="outcome">下一次刷新的结果</label><select id="outcome"><option value="success">刷新成功</option><option value="auth">需要重新登录</option><option value="partial">部分服务失败</option><option value="error">刷新失败</option><option value="timeout">等待超时</option></select><div class="feedback"><span class="dot"></span><span id="feedback">点屏幕里的 Refresh 或服务图标</span></div></section>
+<section class="control shortcuts"><h2>快速打开</h2><nav><button data-page="home">主页</button><button data-page="usage">额度</button><button data-page="settings">设置</button><button data-page="buttons">按键</button></nav></section>
+<p class="footnote">屏幕复用固件界面代码。所有账号、额度和连接状态均为模拟数据。</p></aside></div>
+<div class="notice" id="notice" role="status" aria-live="polite"></div>
+</main><script src="/app.js"></script></body></html>

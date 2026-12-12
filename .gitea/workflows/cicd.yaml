@@ -1,6 +1,6 @@
-name: Home Hub Cloud CI/CD
+name: Vibe Light CI/CD
 
-on:
+'on':
   push:
     branches: [main]
     tags: ['v*']
@@ -19,19 +19,18 @@ on:
 permissions:
   contents: write
 
-# 同一分支或发布标签串行构建，防止旧提交后完成覆盖 GHCR latest 或并发写附件。
+# 同一分支或发布标签串行构建，避免并发替换同一 Release 的附件。
 concurrency:
   group: home-hub-cloud-${{ github.event.inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
-  REGISTRY: ${{ vars.GHCR_REGISTRY || 'ghcr.io' }}
-  IMAGE_NAMESPACE: eggleader-zhang/prod
-  IMAGE_NAME: home-hub-cloud
-  BUILDER_NAME: home-hub-cloud-ci
   HTTP_PROXY: http://172.20.1.1:7890
   HTTPS_PROXY: http://172.20.1.1:7890
   NO_PROXY: localhost,127.0.0.1,::1,gitea.eggleader.site,.eggleader.site,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16
+  http_proxy: http://172.20.1.1:7890
+  https_proxy: http://172.20.1.1:7890
+  no_proxy: localhost,127.0.0.1,::1,gitea.eggleader.site,.eggleader.site,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16
 
 jobs:
   build:
@@ -85,7 +84,7 @@ jobs:
           if [[ -n "$tag" ]]; then
             if [[ "$tag" == [Ll][Aa][Tt][Ee][Ss][Tt] || ! "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] ||
                ! git check-ref-format "refs/tags/$tag"; then
-              printf '发布标签须同时符合 Git 和 Docker 标签格式，latest 保留给 main 镜像。\n' >&2
+              printf '发布标签格式无效或使用了保留名称 latest。\n' >&2
               exit 1
             fi
           fi
@@ -105,106 +104,66 @@ jobs:
             fi
             printf 'publish=true\n' >> "$GITHUB_OUTPUT"
             printf 'BUILD_SHA=%s\nRELEASE_TAG=%s\nVERSION=%s\n' "$sha" "$tag" "$version" >> "$GITHUB_ENV"
+          else
+            # 手工验证其他分支时仍执行完整构建。
+            printf 'VERSION=dev\n' >> "$GITHUB_ENV"
           fi
 
-      - name: 检查并构建前端
+      - name: 校验 Go 代码并交叉编译三端引擎
         shell: bash
         run: |
           set -euo pipefail
-          git archive --format=tar HEAD | docker run --rm -i --network host \
+          docker run --rm -i --network host \
+            -v "$PWD:/workspace" -w /workspace \
+            -v home-hub-cloud-go-mod:/go/pkg/mod \
+            -v home-hub-cloud-go-build:/root/.cache/go-build \
+            --env GOCACHE=/root/.cache/go-build --env VERSION \
+            --env HOST_UID="$(id -u)" --env HOST_GID="$(id -g)" \
             --env HTTP_PROXY --env HTTPS_PROXY --env NO_PROXY \
-            --mount type=volume,source=home-hub-cloud-npm-cache,target=/root/.npm \
-            --workdir /workspace node:24-alpine \
-            sh -ec 'tar -xf -; cd web; npm ci && npm run build'
+            --env http_proxy --env https_proxy --env no_proxy \
+            golang:1.26 bash -euo pipefail <<'SH'
+          trap 'chown -R "$HOST_UID:$HOST_GID" /workspace/dist 2>/dev/null || true' EXIT
+          cd agent
+          CGO_ENABLED=1 go vet ./...
+          CGO_ENABLED=1 go test -race -count=1 ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/agent
+          cd ..
+          scripts/build_vibe_agents.sh "$VERSION"
+          SH
 
-      - name: 检查 Go、执行竞态测试并编译 Windows 测试
+      - name: 测试桌面端并打包 macOS、Windows 和 Linux
         shell: bash
         run: |
           set -euo pipefail
-          git archive --format=tar HEAD | docker run --rm -i --network host \
+          docker run --rm -i --network host \
+            -v "$PWD:/workspace" -w /workspace \
+            -v vibe-light-npm-cache:/root/.npm \
+            -v vibe-light-electron-cache:/root/.cache/electron \
+            -v vibe-light-eb-cache:/root/.cache/electron-builder \
+            --env HOST_UID="$(id -u)" --env HOST_GID="$(id -g)" \
             --env HTTP_PROXY --env HTTPS_PROXY --env NO_PROXY \
-            --env GOCACHE=/root/.cache/go-build \
-            --mount type=volume,source=home-hub-cloud-go-mod,target=/go/pkg/mod \
-            --mount type=volume,source=home-hub-cloud-go-build,target=/root/.cache/go-build \
-            --workdir /workspace golang:1.26-bookworm bash -ec '
-              tar -xf -
-              CGO_ENABLED=1 go vet ./...
-              CGO_ENABLED=1 go test -race -count=1 ./...
-              GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/agent
-            '
-
-      - name: 交叉编译三个平台代理
-        if: steps.checkout.outputs.publish == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist/release
-          git archive --format=tar HEAD | docker run --rm -i --network host \
-            --env HTTP_PROXY --env HTTPS_PROXY --env NO_PROXY --env VERSION \
-            --env GOCACHE=/root/.cache/go-build \
-            --mount type=volume,source=home-hub-cloud-go-mod,target=/go/pkg/mod \
-            --mount type=volume,source=home-hub-cloud-go-build,target=/root/.cache/go-build \
-            --workdir /workspace golang:1.26-bookworm bash -ec '
-              tar -xf -
-              scripts/build_vibe_agents.sh "$VERSION" >&2
-              tar -C dist/release -cf - .
-            ' | tar -C dist/release -xf -
-
-      - name: 构建并推送 linux/amd64 镜像
-        if: steps.checkout.outputs.publish == 'true'
-        shell: bash
-        env:
-          REGISTRY_USER: ${{ secrets.GHCR_USER }}
-          REGISTRY_PASSWORD: ${{ secrets.GHCR_TOKEN }}
-        run: |
-          set -euo pipefail
-          clean_registry="${REGISTRY#http://}"
-          clean_registry="${clean_registry#https://}"
-          clean_registry="${clean_registry%/}"
-          clean_registry="${clean_registry:-ghcr.io}"
-          : "${REGISTRY_USER:?缺少 GHCR_USER Secret}"
-          : "${REGISTRY_PASSWORD:?缺少 GHCR_TOKEN Secret}"
-          DOCKER_CONFIG="$(mktemp -d "${RUNNER_TEMP:-/tmp}/home-hub-cloud-docker.XXXXXX")"
-          export DOCKER_CONFIG
-          printf 'CI_DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG" >> "$GITHUB_ENV"
-          printf '%s' "$REGISTRY_PASSWORD" |
-            docker login "$clean_registry" --username "$REGISTRY_USER" --password-stdin
-
-          image_base="$clean_registry/$IMAGE_NAMESPACE/$IMAGE_NAME"
-          tags=()
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            tags+=("$image_base:main-$GITHUB_SHA" "$image_base:latest")
+            --env http_proxy --env https_proxy --env no_proxy \
+            --env ELECTRON_GET_USE_PROXY=true --env VERSION \
+            electronuserland/builder:22-wine bash -euo pipefail <<'SH'
+          trap 'rm -rf /workspace/desktop/node_modules /workspace/desktop/dist /workspace/desktop/release /workspace/desktop/resources/bin /workspace/desktop/.work; chown -R "$HOST_UID:$HOST_GID" /workspace/dist 2>/dev/null || true' EXIT
+          # 契约测试按 Node 的平台和架构查找引擎，路径缺失时会跳过测试。
+          scripts/build_desktop.sh "$VERSION" --prepare-only
+          cd desktop
+          if [[ "$(node -p 'process.platform + "-" + process.arch')" != linux-x64 ||
+                "$(resources/bin/linux-x64/vibe-agent version)" != "$VERSION" ]]; then
+            printf '契约测试需要本次构建的 Linux x64 引擎。\n' >&2
+            exit 1
           fi
-          if [[ -n "$RELEASE_TAG" ]]; then
-            tags+=("$image_base:$RELEASE_TAG")
-          fi
+          npm ci
+          npm run typecheck
+          npm test
+          cd ..
+          scripts/build_desktop.sh "$VERSION"
+          SH
 
-          # 同一台 Runner 上的构建和清理串行使用持久化 BuildKit 状态。
-          exec 9>/tmp/home-hub-cloud-buildkit.lock
-          flock 9
-          bash ci/setup_builder.sh "$BUILDER_NAME"
-          bash scripts/build_image.sh "${tags[0]}" deploy/Dockerfile . "$image_base:buildcache" "${tags[@]:1}"
-
-      - name: 发布代理到 Gitea Releases
+      - name: 发布 Vibe Light 到 Gitea Releases
         if: steps.checkout.outputs.publish == 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash scripts/publish_gitea_release.sh
-
-      - name: 保留 BuildKit 缓存并清理本次构建文件
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -n "${CI_DOCKER_CONFIG:-}" ]]; then
-            export DOCKER_CONFIG="$CI_DOCKER_CONFIG"
-            trap 'rm -rf -- "$CI_DOCKER_CONFIG" dist' EXIT
-            exec 9>/tmp/home-hub-cloud-buildkit.lock
-            flock 9
-            if docker buildx inspect "$BUILDER_NAME" >/dev/null 2>&1; then
-              docker buildx rm --keep-state "$BUILDER_NAME"
-            fi
-          elif [[ '${{ steps.checkout.outputs.publish }}' == true ]]; then
-            rm -rf -- dist
-          fi
+        run: scripts/publish_gitea_release.sh

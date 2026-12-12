@@ -1,0 +1,7 @@
+#pragma once
+
+/* 复制为同目录的 home_hub_cloud_local.h，填写云端根地址。无需添加 /api/v1。 */
+#define HOME_HUB_CLOUD_BASE_URL "https://hub.example.com"
+
+/* AI Usage 和 Vibe Light 共用此访问令牌。 */
+#define HOME_HUB_CLOUD_TOKEN "replace-with-local-token"

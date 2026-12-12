@@ -1,0 +1,36 @@
+{
+  "name": "vibe-light",
+  "productName": "Vibe Light",
+  "version": "1.0.0",
+  "private": true,
+  "description": "在系统托盘查看本机智能体状态，管理连接与事件上报。",
+  "author": "Vibe Light",
+  "homepage": "https://eggleader.site",
+  "type": "module",
+  "main": "dist/electron/main.cjs",
+  "scripts": {
+    "generate:icons": "node scripts/generate-icons.mjs",
+    "dev": "npm run generate:icons && npm run build:electron && node scripts/dev.mjs",
+    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --external:electron --format=cjs --platform=node --target=node20 --outdir=dist/electron --out-extension:.js=.cjs",
+    "build:renderer": "vite build",
+    "build": "npm run generate:icons && npm run build:electron && npm run build:renderer",
+    "typecheck": "tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.renderer.json && tsc --noEmit -p tsconfig.tests.json",
+    "test": "node scripts/test.mjs",
+    "pack:mac": "node scripts/prepare-agent.mjs mac arm64 && npm run build && electron-builder --mac --arm64 --publish never",
+    "pack:win": "node scripts/prepare-agent.mjs win x64 && npm run build && electron-builder --win --x64 --publish never",
+    "pack:linux": "node scripts/prepare-agent.mjs linux x64 && npm run build && electron-builder --linux --x64 --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.5.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.0.0",
+    "esbuild": "^0.25.12",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.4.1"
+  }
+}

@@ -1,0 +1,7 @@
+#pragma once
+
+/* 复制为同目录的 vibe_relay_local.h，填写中转服务的根地址。无需添加 /api/v1。 */
+#define VIBE_RELAY_BASE_URL "https://relay.example.com"
+
+/* 填入中转服务的访问令牌。服务无需认证时可留空。 */
+#define VIBE_RELAY_TOKEN "replace-with-local-token"

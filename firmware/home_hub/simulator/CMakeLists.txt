@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.22)
+project(home_hub_simulator C)
+get_filename_component(HUB_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+set(LVGL_DIR "${HUB_DIR}/managed_components/lvgl__lvgl" CACHE PATH "LVGL source")
+if(DEFINED ENV{IDF_PATH})
+  set(DEFAULT_CJSON_DIR "$ENV{IDF_PATH}/components/json/cJSON")
+else()
+  set(DEFAULT_CJSON_DIR "$ENV{HOME}/esp/esp-idf-v5.5.2/components/json/cJSON")
+endif()
+set(CJSON_DIR "${DEFAULT_CJSON_DIR}" CACHE PATH "ESP-IDF cJSON source")
+if(NOT EXISTS "${LVGL_DIR}/CMakeLists.txt" OR NOT EXISTS "${CJSON_DIR}/cJSON.c")
+  message(FATAL_ERROR "Set LVGL_DIR and CJSON_DIR to the dependencies used by the firmware")
+endif()
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+find_package(PNG REQUIRED)
+set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
+set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_LIST_DIR}/lv_conf.h" CACHE PATH "" FORCE)
+add_subdirectory("${LVGL_DIR}" lvgl)
+set(HUB_SIM_UI_SOURCES sim_platform.c
+  "${HUB_DIR}/main/ui_shell.c" "${HUB_DIR}/main/assets/brand_icons.c"
+  "${HUB_DIR}/main/assets/cjk_fonts.c" "${HUB_DIR}/main/vibe_light_model.c"
+  "${HUB_DIR}/main/ai_usage_model.c" "${HUB_DIR}/main/ai_usage_widgets.c"
+  "${HUB_DIR}/main/ai_usage_snapshot.c" "${HUB_DIR}/main/ai_usage_presentation.c"
+  "${HUB_DIR}/main/home_hub_json.c" "${HUB_DIR}/main/ai_usage_view_state.c"
+  "${CJSON_DIR}/cJSON.c")
+if(APPLE)
+  # macOS SDK 将托管 cJSON 中的 sprintf 标为过时。
+  set_source_files_properties("${CJSON_DIR}/cJSON.c" PROPERTIES COMPILE_OPTIONS -Wno-deprecated-declarations)
+endif()
+add_library(home_hub_sim_ui STATIC ${HUB_SIM_UI_SOURCES})
+target_include_directories(home_hub_sim_ui PUBLIC include . "${HUB_DIR}/main" "${HUB_DIR}/main/assets" "${CJSON_DIR}")
+target_compile_definitions(home_hub_sim_ui PUBLIC HOME_HUB_SIMULATOR=1 SIM_FIXTURES_DIR="${CMAKE_CURRENT_LIST_DIR}/fixtures")
+target_compile_features(home_hub_sim_ui PUBLIC c_std_11)
+target_compile_options(home_hub_sim_ui PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter)
+target_link_libraries(home_hub_sim_ui PUBLIC lvgl::lvgl m)
+add_executable(home_hub_simulator main.c)
+target_compile_options(home_hub_simulator PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter)
+target_link_libraries(home_hub_simulator PRIVATE home_hub_sim_ui PkgConfig::SDL2 PNG::PNG)
+
+add_executable(ui_refresh_host_test "${HUB_DIR}/tests/ui_refresh_host_test.c")
+target_link_libraries(ui_refresh_host_test PRIVATE home_hub_sim_ui)
+target_compile_options(ui_refresh_host_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+
+enable_testing()
+add_test(NAME mock_snapshot_contract COMMAND home_hub_simulator --validate-fixtures)
+add_test(NAME ui_refresh_during_scroll COMMAND ui_refresh_host_test)
+add_test(NAME ui_unchanged_feedback COMMAND ui_refresh_host_test idle)
+add_test(NAME ui_refresh_during_navigation COMMAND ui_refresh_host_test navigation)
+add_test(NAME ui_cloud_navigation_and_lock COMMAND ui_refresh_host_test cloud)

@@ -1,0 +1,283 @@
+import { hostname } from 'node:os'
+import { extname, isAbsolute } from 'node:path'
+import { normalizeRelayUrl, redactLog } from '../shared/helpers.ts'
+import type { DesktopSnapshot, Harness, Inspection, SetupInput, SetupProgress } from '../shared/types.ts'
+import { LogBuffer } from './logs.ts'
+import { Sidecar } from './sidecar.ts'
+import { PreferenceStore } from './store.ts'
+
+interface LoginItems {
+  read(): Promise<boolean>
+  write(enabled: boolean): Promise<void>
+}
+
+export function errorText(error: unknown) {
+  return redactLog(error instanceof Error ? error.message : String(error))
+}
+function checkPath(path: string) {
+  if (typeof path !== 'string' || (path && (!isAbsolute(path) || extname(path).toLowerCase() !== '.json' || path.includes('\0')))) {
+    throw new Error('请指定 ZCode JSON 配置文件的绝对路径。')
+  }
+  return path
+}
+
+export class Controller {
+  readonly logs = new LogBuffer()
+  readonly store: PreferenceStore
+  readonly agent: Sidecar
+  readonly state: DesktopSnapshot
+  onChange: () => void = () => {}
+  private timer?: NodeJS.Timeout
+  private polling = false
+  private epoch = 0
+  private closing = false
+  private login: LoginItems
+
+  constructor(paths: { appPath: string; resourcesPath: string; packaged: boolean; userData: string; version: string }, login: LoginItems) {
+    this.login = login
+    this.store = new PreferenceStore(paths.userData, message => this.log(message))
+    this.state = {
+      revision: 0, version: paths.version, hostname: hostname(), prefs: this.store.value,
+      inspection: null, status: null, error: '', statusError: '', autostart: false, busy: false, progress: null,
+    }
+    this.agent = new Sidecar({ ...paths, log: (source, text) => this.logs.add(source, text),
+      onDaemonExit: message => {
+        this.epoch++
+        this.state.status = null
+        this.state.statusError = message
+        this.changed()
+      },
+    })
+  }
+
+  get configured() { return Boolean(this.state.inspection?.hasToken && this.state.inspection.relayUrl) }
+  private changed() {
+    this.state.prefs = this.store.value
+    this.state.revision++
+    if (!this.closing) this.onChange()
+  }
+  private log(message: string) { this.logs.add('应用', message) }
+
+  private async operation<T>(work: () => Promise<T>): Promise<T> {
+    if (this.closing) throw new Error('应用正在退出。')
+    if (this.state.busy) throw new Error('上一项操作仍在进行，请稍候。')
+    this.state.busy = true
+    this.epoch++
+    this.changed()
+    try { return await work() } catch (error) {
+      this.log(errorText(error))
+      throw error
+    } finally { this.state.busy = false; this.changed() }
+  }
+
+  private async poll() {
+    if (this.polling || this.closing || this.state.busy || this.store.value.paused || !this.configured) return
+    const epoch = this.epoch
+    this.polling = true
+    try {
+      const status = await this.agent.getStatus()
+      if (epoch !== this.epoch) return
+      this.state.status = status
+      this.state.statusError = status.lastError
+    } catch (error) {
+      if (epoch !== this.epoch) return
+      const message = errorText(error)
+      if (message !== this.state.statusError) this.log(message)
+      this.state.status = null
+      this.state.statusError = message
+    } finally {
+      this.polling = false
+      if (epoch === this.epoch) this.changed()
+    }
+  }
+
+  private async launch(inspection: Inspection) {
+    if (!this.agent.managing && inspection.daemonRunning) {
+      throw new Error('已有独立运行的本机代理。请先停止该代理，再重新检测以启用桌面托管。')
+    }
+    await this.agent.resume()
+    this.state.status = await this.agent.waitReady()
+    this.state.statusError = this.state.status.lastError
+  }
+
+  async initialize() {
+    try { await this.refresh() } catch { /* 检测错误随快照展示，设置页仍可重试。 */ }
+    if (!this.closing) this.timer = setInterval(() => void this.poll(), 2000)
+  }
+  refresh() {
+    return this.operation(async () => {
+      try {
+        const inspection = await this.agent.synchronize(this.store.value.zcodeConfigPath)
+        this.state.inspection = inspection
+        if (this.configured && !this.store.value.paused) await this.launch(inspection)
+        this.state.autostart = await this.login.read()
+        this.state.error = ''
+        this.log('已重新检测本机环境。')
+      } catch (error) { this.state.error = errorText(error); throw error }
+    })
+  }
+
+  configure(input: SetupInput) {
+    return this.operation(async () => {
+      const progress = (step: SetupProgress['step'], message: string) => {
+        this.state.progress = { step, phase: 'working', message }
+        this.changed()
+      }
+      progress(0, '正在验证公网连通性')
+      let restoreReporting = false
+      try {
+        if (!input || !['relayUrl', 'token', 'deviceName', 'deviceId', 'dshSessionsDir', 'zcodeConfigPath']
+          .every(key => typeof input[key as keyof SetupInput] === 'string')) throw new Error('连接配置格式无效。')
+        const relayUrl = normalizeRelayUrl(input.relayUrl)
+        const path = checkPath(input.zcodeConfigPath.trim())
+        const before = this.state.inspection ?? await this.agent.synchronize(path)
+        const deviceName = input.deviceName.trim()
+        if (!deviceName) throw new Error('请填写设备名称。')
+        const token = input.token.trim()
+        if (!token && !before.hasToken) throw new Error('请填写访问令牌。')
+        const connection = { relayUrl, deviceName, deviceId: input.deviceId.trim() || before.defaultDeviceId, ...(token ? { token } : {}) }
+        const probe = await this.agent.testConnection(connection)
+        if (!probe.ok) throw new Error(redactLog(probe.error || '公网连通性验证失败。', token))
+        progress(0, '连接成功，正在保存配置')
+        const { ok: _ok, ...saved } = await this.agent.saveConfig({ ...connection, dshSessionsDir: input.dshSessionsDir.trim() })
+        this.state.inspection = { ...before, ...saved, configExists: true }
+        restoreReporting = this.agent.managing
+        if (restoreReporting) {
+          await this.agent.pause()
+          this.state.status = null
+        }
+        this.log('连接验证通过，延迟 ' + probe.latencyMs + ' 毫秒。已保存连接配置。')
+        progress(1, '正在检测本机智能体')
+        let inspection = await this.agent.inspect(path)
+        this.state.inspection = inspection
+        this.store.update({ zcodeConfigPath: path })
+        for (const key of ['codex', 'antigravity'] as const) {
+          if (!inspection.harnesses[key].detected) continue
+          const name = key === 'codex' ? 'Codex' : 'Antigravity'
+          progress(1, '正在配置 ' + name + ' Hooks')
+          await this.agent.installHarness(key, { enableCodexFeature: key === 'codex' })
+          this.log('已适配 ' + name + '。')
+        }
+        progress(2, '正在启动后台代理')
+        inspection = await this.agent.inspect(path)
+        this.state.inspection = inspection
+        await this.launch(inspection)
+        restoreReporting = false
+        this.store.update({ paused: false })
+        progress(2, '正在开启开机自启')
+        let loginError = ''
+        try { await this.changeAutostart(true) } catch (error) {
+          loginError = '连接已就绪，开机自启需要处理。' + errorText(error)
+          this.log(loginError)
+        }
+        this.store.update({ onboardingCompleted: true })
+        this.state.inspection = await this.agent.inspect(path)
+        this.state.error = loginError
+        this.state.progress = { step: 2, phase: loginError ? 'failed' : 'complete', message: loginError || '配置完成' }
+        this.log('连接与自动适配已完成。')
+      } catch (error) {
+        const message = redactLog(errorText(error), typeof input?.token === 'string' ? input.token.trim() : undefined)
+        this.state.progress = { step: this.state.progress?.step ?? 0, phase: 'failed', message }
+        // 重新配置的局部失败不应让原先托管的设备永久停报。
+        if (restoreReporting && !this.closing && !this.agent.managing) {
+          try { await this.agent.resume() } catch (restartError) { this.log(errorText(restartError)) }
+        }
+        throw new Error(message)
+      }
+    })
+  }
+
+  private async changeAutostart(enabled: boolean) {
+    await this.login.write(enabled)
+    this.state.autostart = await this.login.read()
+    if (this.state.autostart !== enabled) throw new Error('系统尚未更新开机自启设置，请检查系统的登录项权限。')
+    this.log(enabled ? '已开启开机自启。' : '已关闭开机自启。')
+  }
+  setAutostart(enabled: boolean) { return this.operation(async () => {
+    await this.changeAutostart(enabled)
+    this.state.error = ''
+  }) }
+
+  setPaused(paused: boolean) {
+    return this.operation(async () => {
+      if (!this.configured) throw new Error('请先完成连接设置。')
+      if (paused) {
+        if (!this.agent.managing && (await this.agent.inspect()).daemonRunning) {
+          throw new Error('当前代理由其他程序启动，请在该程序中暂停上报。')
+        }
+        this.store.update({ paused: true })
+        await this.agent.pause()
+        this.state.status = null
+        this.state.statusError = ''
+      } else {
+        try {
+          await this.launch(await this.agent.inspect(this.store.value.zcodeConfigPath))
+          this.store.update({ paused: false })
+        } catch (error) {
+          if (this.store.value.paused) await this.agent.pause()
+          throw error
+        }
+      }
+      this.state.error = ''
+      this.log(paused ? '已暂停上报。' : '已恢复上报。')
+    })
+  }
+
+  setHarness(harness: Harness, enabled: boolean) {
+    return this.operation(async () => {
+      const path = this.store.value.zcodeConfigPath
+      try {
+        if (harness === 'dsh') {
+          await this.agent.saveConfig({ dshSessionsDir: enabled ? '' : 'off' })
+          if (!this.store.value.paused) {
+            await this.agent.pause()
+            const inspection = await this.agent.inspect(path)
+            this.state.inspection = inspection
+            await this.launch(inspection)
+          }
+        } else {
+          if (!['codex', 'antigravity', 'zcode'].includes(harness)) throw new Error('不支持的智能体。')
+          if (harness === 'zcode' && !path) throw new Error('请先选择 ZCode 的 JSON 配置文件。')
+          const opts = { zcodeConfigPath: harness === 'zcode' ? path : undefined, enableCodexFeature: harness === 'codex' }
+          if (enabled) await this.agent.installHarness(harness, opts)
+          else await this.agent.uninstallHarness(harness, opts)
+        }
+      } finally {
+        // Hook 文件和功能开关可能只更新了一项，以磁盘状态刷新徽章。
+        try { this.state.inspection = await this.agent.inspect(path) } catch (error) {
+          this.state.error = '无法刷新智能体状态。' + errorText(error)
+          this.log(this.state.error)
+        }
+      }
+      this.log((enabled ? '已开启 ' : '已关闭 ') + harness + ' 适配。')
+    })
+  }
+
+  useZcodeFile(path: string) {
+    return this.operation(async () => {
+      const inspection = await this.agent.inspect(checkPath(path))
+      this.store.update({ zcodeConfigPath: path })
+      this.state.inspection = inspection
+    })
+  }
+  command(event: string) {
+    const command = this.state.inspection?.harnesses.zcode.commands.find(item => item.event === event)
+    if (!command) throw new Error('事件命令尚未就绪，请重新检测。')
+    return command.command
+  }
+  setZcodeEvent(event: string, checked: boolean) {
+    return this.operation(async () => {
+      this.command(event)
+      const entries = new Set(this.store.value.zcodeCheckedEvents)
+      if (checked) entries.add(event)
+      else entries.delete(event)
+      this.store.update({ zcodeCheckedEvents: [...entries] })
+    })
+  }
+  async dispose() {
+    this.closing = true
+    this.epoch++
+    clearInterval(this.timer)
+    await this.agent.dispose()
+  }
+}

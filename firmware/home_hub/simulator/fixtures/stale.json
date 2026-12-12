@@ -1,0 +1,485 @@
+{
+  "schemaVersion": 2,
+  "snapshotId": 100,
+  "generatedAt": 1800000000,
+  "subscriptions": [
+    {
+      "providerId": "openai.codex.personal",
+      "accountId": "personal",
+      "name": "ChatGPT Plus / Personal",
+      "status": "stale",
+      "source": "demo",
+      "lastUpdatedAt": 1799906400,
+      "message": "Refresh failed; showing last successful data",
+      "limits": [
+        {
+          "windowId": "5h",
+          "label": "5-hour limit",
+          "windowKind": "rolling",
+          "remaining": 5700,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 5700,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "57% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Codex"
+          }
+        },
+        {
+          "windowId": "7d",
+          "label": "Weekly limit",
+          "windowKind": "rolling",
+          "remaining": 8200,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 8200,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "82% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Codex"
+          }
+        },
+        {
+          "windowId": "credits",
+          "label": "Available balance",
+          "windowKind": "prepaid",
+          "remaining": 0,
+          "unit": "cents",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "12.34 USD",
+            "kind": "amount",
+            "role": "balance",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": false,
+            "groupTitle": "Balances",
+            "amount": "12.34",
+            "currency": "USD"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    },
+    {
+      "providerId": "kimi.coding_plan.personal",
+      "accountId": "personal",
+      "name": "Kimi Coding Plan / Allegretto",
+      "status": "stale",
+      "source": "demo",
+      "lastUpdatedAt": 1799906400,
+      "message": "Refresh failed; showing last successful data",
+      "limits": [
+        {
+          "windowId": "monthly",
+          "label": "Shared monthly quota",
+          "windowKind": "rolling",
+          "remaining": 7300,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 7300,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "73% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Kimi Coding Plan"
+          }
+        },
+        {
+          "windowId": "coding",
+          "label": "Monthly coding quota",
+          "windowKind": "rolling",
+          "remaining": 1800,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 1800,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "18% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Kimi Coding Plan"
+          }
+        },
+        {
+          "windowId": "extra",
+          "label": "Available balance",
+          "windowKind": "prepaid",
+          "remaining": 0,
+          "unit": "cents",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "8.50 CNY",
+            "kind": "amount",
+            "role": "balance",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": false,
+            "groupTitle": "Balances",
+            "amount": "8.50",
+            "currency": "CNY"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    },
+    {
+      "providerId": "opencode.go.work",
+      "accountId": "personal",
+      "name": "OpenCode Go Plus / Work",
+      "status": "stale",
+      "source": "demo",
+      "lastUpdatedAt": 1799906400,
+      "message": "Refresh failed; showing last successful data",
+      "limits": [
+        {
+          "windowId": "5h",
+          "label": "5-hour limit",
+          "windowKind": "rolling",
+          "remaining": 0,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 0,
+          "resetAt": 1799998800,
+          "status": "rate_limited",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "OpenCode Go"
+          }
+        },
+        {
+          "windowId": "weekly",
+          "label": "Weekly limit",
+          "windowKind": "rolling",
+          "remaining": 6400,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 6400,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "64% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "OpenCode Go"
+          }
+        },
+        {
+          "windowId": "monthly",
+          "label": "Monthly limit",
+          "windowKind": "rolling",
+          "remaining": 7500,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 7500,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "75% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": false,
+            "groupTitle": "OpenCode Go"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    },
+    {
+      "providerId": "xai.grok.personal",
+      "accountId": "personal",
+      "name": "Grok / SuperGrok",
+      "status": "stale",
+      "source": "demo",
+      "lastUpdatedAt": 1799906400,
+      "message": "Refresh failed; showing last successful data",
+      "limits": [
+        {
+          "windowId": "grok_4",
+          "label": "Grok 4",
+          "windowKind": "rolling",
+          "remaining": 9200,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 9200,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "92% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Grok 4"
+          },
+          "poolId": "grok_4"
+        },
+        {
+          "windowId": "grok_4_expert",
+          "label": "Grok 4 Expert",
+          "windowKind": "rolling",
+          "remaining": 9200,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 9200,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "92% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": false,
+            "groupTitle": "Grok 4"
+          },
+          "poolId": "grok_4"
+        },
+        {
+          "windowId": "reasoning",
+          "label": "Reasoning",
+          "windowKind": "rolling",
+          "remaining": 0,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 0,
+          "resetAt": 1799998800,
+          "status": "rate_limited",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Reasoning"
+          },
+          "poolId": "reasoning"
+        },
+        {
+          "windowId": "image",
+          "label": "Image generation",
+          "windowKind": "rolling",
+          "remaining": 4200,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 4200,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "42% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": false,
+            "groupTitle": "Image generation"
+          },
+          "poolId": "images"
+        }
+      ],
+      "omittedWindows": 5
+    },
+    {
+      "providerId": "deepseek.api.personal",
+      "accountId": "personal",
+      "name": "DeepSeek API / Personal",
+      "status": "stale",
+      "source": "demo",
+      "lastUpdatedAt": 1799906400,
+      "message": "Refresh failed; showing last successful data",
+      "limits": [
+        {
+          "windowId": "balance",
+          "label": "Available balance",
+          "windowKind": "prepaid",
+          "remaining": 0,
+          "unit": "cents",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0.0001 CNY",
+            "kind": "amount",
+            "role": "balance",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Balances",
+            "amount": "0.0001",
+            "currency": "CNY"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    },
+    {
+      "providerId": "ollama.cloud.personal",
+      "accountId": "personal",
+      "name": "Ollama Cloud / Pro",
+      "status": "stale",
+      "source": "demo",
+      "lastUpdatedAt": 1799906400,
+      "message": "Refresh failed; showing last successful data",
+      "limits": [
+        {
+          "windowId": "session",
+          "label": "Session usage",
+          "windowKind": "rolling",
+          "remaining": 8700,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 8700,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "87% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Ollama"
+          }
+        },
+        {
+          "windowId": "credits",
+          "label": "Extra credits",
+          "windowKind": "prepaid",
+          "remaining": 0,
+          "unit": "credits",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": true,
+          "display": {
+            "valueText": "Unlimited",
+            "kind": "status",
+            "role": "balance",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Balances"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    },
+    {
+      "providerId": "openai.codex.work",
+      "accountId": "work",
+      "name": "ChatGPT Pro / 工作账号",
+      "status": "stale",
+      "source": "demo",
+      "lastUpdatedAt": 1799906400,
+      "message": "Refresh failed; showing last successful data",
+      "limits": [
+        {
+          "windowId": "5h",
+          "label": "5-hour limit",
+          "windowKind": "rolling",
+          "remaining": 20,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 20,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0.2% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Codex"
+          }
+        },
+        {
+          "windowId": "7d",
+          "label": "Weekly limit",
+          "windowKind": "rolling",
+          "remaining": 2700,
+          "limit": 10000,
+          "unit": "basis_points",
+          "percentRemainingBp": 2700,
+          "resetAt": 1799998800,
+          "status": "ok",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "27% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Cached",
+            "tone": "warning",
+            "overview": true,
+            "groupTitle": "Codex"
+          }
+        }
+      ],
+      "omittedWindows": 0
+    }
+  ]
+}

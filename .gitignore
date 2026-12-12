@@ -1,14 +1,36 @@
-# 本地密钥、构建和验证产物
+# 本地密钥与环境变量
 .env
+.env.*
+firmware/home_hub/main/home_hub_cloud_local.h
+firmware/home_hub/main/vibe_relay_local.h
+
+# Go / 通用构建产物
 bin/
 /dist/
 .check/
 *.test
 *.sock
-data/
-web/node_modules/
-web/*.tsbuildinfo
-/hub
-*.db
-*.db-wal
-*.db-shm
+*.log
+*.tmp
+
+# Desktop (Electron + Vite)
+desktop/node_modules/
+desktop/dist/
+desktop/release/
+desktop/resources/bin/
+desktop/*.tsbuildinfo
+
+# ESP-IDF 构建与本地配置
+firmware/home_hub/build/
+firmware/home_hub/managed_components/
+firmware/home_hub/sdkconfig
+firmware/home_hub/sdkconfig.old
+firmware/home_hub/sdkconfig.*-backup
+
+# 系统与编辑器
+.DS_Store
+.idea/
+.vscode/
+*.swp
+__pycache__/
+*.py[cod]

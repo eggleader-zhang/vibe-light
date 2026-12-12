@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 2,
+  "snapshotId": 4242,
+  "generatedAt": 1792416000,
+  "subscriptions": [
+    {
+      "providerId": "future.vendor.personal",
+      "accountId": "personal",
+      "name": "Future Plan",
+      "status": "ok",
+      "source": "derived",
+      "lastUpdatedAt": 1792415940,
+      "message": "Included quota exhausted; extra balance available",
+      "limits": [
+        {
+          "windowId": "monthly",
+          "label": "Monthly quota",
+          "windowKind": "rolling",
+          "remaining": 0,
+          "unit": "credits",
+          "percentRemainingBp": 0,
+          "resetAt": 1792419600,
+          "status": "rate_limited",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0% left",
+            "kind": "percent",
+            "role": "quota",
+            "statusText": "Limited",
+            "tone": "danger"
+          }
+        },
+        {
+          "windowId": "wallet",
+          "label": "Extra balance",
+          "windowKind": "prepaid",
+          "remaining": 0,
+          "unit": "cents",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0.0001 CNY",
+            "kind": "amount",
+            "role": "balance",
+            "amount": "0.0001",
+            "currency": "CNY",
+            "statusText": "Available",
+            "tone": "success"
+          }
+        },
+        {
+          "windowId": "cap",
+          "label": "Extra spending cap",
+          "windowKind": "informational",
+          "unit": "credits",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "Setting: 25",
+            "kind": "status",
+            "role": "info",
+            "statusText": "Info",
+            "tone": "neutral"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "google.gemini.work",
+      "accountId": "personal",
+      "name": "Google AI",
+      "status": "ok",
+      "source": "derived",
+      "lastUpdatedAt": 1792415940,
+      "message": "Some model pools limited; other pools available",
+      "limits": [
+        {
+          "windowId": "model_pro",
+          "label": "Gemini Pro",
+          "windowKind": "rolling",
+          "remaining": 0,
+          "unit": "credits",
+          "percentRemainingBp": 0,
+          "resetAt": 1792419600,
+          "status": "rate_limited",
+          "poolId": "model.pro",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "0% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Limited",
+            "tone": "danger"
+          }
+        },
+        {
+          "windowId": "model_flash",
+          "label": "Gemini Flash",
+          "windowKind": "rolling",
+          "remaining": 7000,
+          "unit": "credits",
+          "percentRemainingBp": 7000,
+          "resetAt": 1792423200,
+          "status": "ok",
+          "poolId": "model.flash",
+          "isBlocking": true,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "70% left",
+            "kind": "percent",
+            "role": "model_quota",
+            "statusText": "Available",
+            "tone": "success"
+          }
+        },
+        {
+          "windowId": "credits",
+          "label": "Extra credits",
+          "windowKind": "prepaid",
+          "unit": "credits",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": true,
+          "display": {
+            "valueText": "Unlimited",
+            "kind": "status",
+            "role": "balance",
+            "statusText": "Available",
+            "tone": "success"
+          }
+        }
+      ]
+    },
+    {
+      "providerId": "future.provider.account",
+      "accountId": "personal",
+      "name": "Future Entitlement",
+      "status": "ok",
+      "source": "derived",
+      "lastUpdatedAt": 1792415940,
+      "message": "Available quota; amounts and limits shown separately",
+      "limits": [
+        {
+          "windowId": "new_meter",
+          "label": "Included benefit",
+          "windowKind": "new_meter",
+          "unit": "credits",
+          "status": "ok",
+          "isBlocking": false,
+          "isUnlimited": false,
+          "display": {
+            "valueText": "Included in plan",
+            "kind": "future_kind",
+            "role": "future_role",
+            "statusText": "Info",
+            "tone": "neutral"
+          }
+        }
+      ]
+    }
+  ]
+}

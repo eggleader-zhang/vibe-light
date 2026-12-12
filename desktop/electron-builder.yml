@@ -1,0 +1,49 @@
+appId: site.eggleader.vibe-light
+productName: Vibe Light
+directories:
+  output: release
+  buildResources: resources/icons
+files:
+  - dist/**/*
+  - resources/icons/**/*
+  - package.json
+extraResources:
+  - from: resources/bin/${os}-${arch}
+    to: bin
+    filter:
+      - vibe-agent
+      - vibe-agent.exe
+npmRebuild: false
+nodeGypRebuild: false
+mac:
+  target:
+    - target: zip
+      arch: [arm64]
+  artifactName: Vibe-Light-macOS-arm64.zip
+  icon: resources/icons/icon.png
+  identity: null
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  icon: resources/icons/icon.ico
+  artifactName: Vibe-Light-Windows-x64-portable.zip
+nsis:
+  artifactName: Vibe-Light-Windows-x64-Setup.exe
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: false
+  installerLanguages: [zh_CN]
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  icon: resources/icons/icon.png
+  category: Utility
+  maintainer: Vibe Light <eggleader@eggleader.site>
+  artifactName: Vibe-Light-Linux-x64.${ext}

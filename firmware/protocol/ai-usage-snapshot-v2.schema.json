@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://home-hub.local/schema/ai-usage-snapshot-v2.json",
+  "title": "Home Hub AI Usage Snapshot v2",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schemaVersion",
+    "snapshotId",
+    "generatedAt",
+    "subscriptions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "snapshotId": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "generatedAt": {
+      "$ref": "#/$defs/unixTime"
+    },
+    "subscriptions": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/subscription"
+      }
+    }
+  },
+  "$defs": {
+    "unixTime": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "stale",
+        "auth_required",
+        "rate_limited",
+        "error"
+      ]
+    },
+    "subscription": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "providerId",
+        "accountId",
+        "name",
+        "status",
+        "source",
+        "lastUpdatedAt",
+        "limits"
+      ],
+      "properties": {
+        "providerId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "accountId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "lastUpdatedAt": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 96
+        },
+        "limits": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/quotaWindow"
+          }
+        },
+        "omittedWindows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      }
+    },
+    "quotaWindow": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "windowId",
+        "label",
+        "windowKind",
+        "unit",
+        "status"
+      ],
+      "properties": {
+        "windowId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "windowKind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "used": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "percentRemainingBp": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "resetAt": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "exceeded": {
+          "type": "boolean"
+        },
+        "poolId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "isBlocking": {
+          "type": "boolean"
+        },
+        "isUnlimited": {
+          "type": "boolean"
+        },
+        "display": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "valueText"
+          ],
+          "properties": {
+            "valueText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24
+            },
+            "role": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24
+            },
+            "amount": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+            },
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            },
+            "statusText": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24
+            },
+            "tone": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24
+            },
+            "overview": {
+              "type": "boolean"
+            },
+            "groupTitle": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
+            }
+          },
+          "dependentRequired": {
+            "currency": [
+              "amount"
+            ]
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "used"
+          ]
+        },
+        {
+          "required": [
+            "remaining"
+          ]
+        },
+        {
+          "required": [
+            "percentRemainingBp"
+          ]
+        },
+        {
+          "required": [
+            "display"
+          ]
+        },
+        {
+          "required": [
+            "isUnlimited"
+          ],
+          "properties": {
+            "isUnlimited": {
+              "const": true
+            }
+          }
+        }
+      ]
+    }
+  }
+}
