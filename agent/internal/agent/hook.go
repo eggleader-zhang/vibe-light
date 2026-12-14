@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -36,7 +37,7 @@ const (
 	postInvocation     = "PostInvocation"
 	askQuestion        = "ask_question"
 
-	hookTimeout = 250 * time.Millisecond
+	hookTimeout = 1500 * time.Millisecond
 	hookLimit   = 1 << 20
 	eventLimit  = 16 << 10
 )
@@ -72,10 +73,15 @@ type hookPayload struct {
 	CamelName           string          `json:"hookEventName"`
 	Event               json.RawMessage `json:"event"`
 	CWD                 string          `json:"cwd"`
+	WorkingDir          json.RawMessage `json:"working_directory"`
+	CamelWorkingDir     json.RawMessage `json:"workingDirectory"`
 	Workspace           json.RawMessage `json:"workspace"`
 	WorkspacePath       json.RawMessage `json:"workspace_path"`
 	CamelWorkspacePath  json.RawMessage `json:"workspacePath"`
 	WorkspacePaths      []string        `json:"workspacePaths"`
+	ProjectDir          json.RawMessage `json:"project_dir"`
+	CamelProjectDir     json.RawMessage `json:"projectDir"`
+	Root                json.RawMessage `json:"root"`
 	Project             string          `json:"project"`
 	Title               string          `json:"title"`
 	Detail              string          `json:"detail"`
@@ -159,35 +165,43 @@ func sendHook(ctx context.Context, client *localClient, event Event) {
 
 func readHook(options HookOptions, input io.Reader) Event {
 	event := Event{Harness: options.Harness, Name: options.Event}
+	if input == nil {
+		input = strings.NewReader("")
+	}
 	data, err := io.ReadAll(io.LimitReader(input, hookLimit+1))
-	if err != nil || len(data) > hookLimit {
+	if len(data) > hookLimit {
 		return event
 	}
-	var payload *hookPayload
-	if err := json.Unmarshal(data, &payload); err != nil || payload == nil {
-		return event
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	var payload hookPayload
+	if err != nil || json.Unmarshal(data, &payload) != nil {
+		if event.Harness != ZCode {
+			return event
+		}
+		// ZCode 可能只通过命令行传入事件名，不使用解码失败时残留的字段。
+		payload = hookPayload{}
 	}
 	if event.Name == "" {
 		event.Name = firstText(payload.Name, payload.CamelName, firstHookString(payload.Event))
 	}
 	event.SessionID = firstText(payload.SessionID, payload.CamelSessionID, payload.ConversationID,
 		firstHookString(payload.SnakeConversationID, payload.ThreadID, payload.CamelThreadID, payload.ChatID, payload.CamelChatID))
-	cwd := firstText(payload.CWD, firstHookString(payload.Workspace, payload.WorkspacePath, payload.CamelWorkspacePath))
-	if cwd == "" && len(payload.WorkspacePaths) > 0 {
-		cwd = payload.WorkspacePaths[0]
-	}
+	cwd := firstText(payload.CWD,
+		firstHookString(payload.WorkingDir, payload.CamelWorkingDir, payload.Workspace, payload.WorkspacePath, payload.CamelWorkspacePath),
+		firstText(payload.WorkspacePaths...),
+		firstHookString(payload.ProjectDir, payload.CamelProjectDir, payload.Root))
 	event.Project = payload.Project
 	if event.Harness == ZCode {
+		// 优先沿用宿主提供的项目，缺少定位信息时用进程工作目录关联同一会话。
+		cwd = firstText(cwd, event.Project)
+		if cwd == "" {
+			cwd, _ = os.Getwd()
+		}
 		base, location := zcodeLocation(cwd)
 		event.Project = firstText(event.Project, base)
-		if event.SessionID == "" {
-			if location == "" {
-				_, location = zcodeLocation(event.Project)
-			}
-			if location != "" {
-				sum := sha256.Sum256([]byte(location))
-				event.SessionID = fmt.Sprintf("%s-%x", ZCode, sum[:8])
-			}
+		if event.SessionID == "" && location != "" {
+			sum := sha256.Sum256([]byte(location))
+			event.SessionID = fmt.Sprintf("%s-%x", ZCode, sum[:8])
 		}
 	} else if event.Project == "" && event.Harness == DSH {
 		event.Project, _ = zcodeLocation(cwd)

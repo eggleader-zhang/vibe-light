@@ -13,17 +13,25 @@ const (
 	codexMarker     = " # 由 vibe-agent 管理"
 	managedHookFlag = " --vibe-agent-managed"
 	posixQuotedPath = `'(?:[^']|'\\'')*'`
+
+	windowsCmdPrefix  = "cmd.exe /d /c "
+	windowsBarePath   = `[\pL\pM\pN\p{So}._:/\\-]+`
+	windowsQuotedPath = `"[^"\x00-\x1f]+"`
+	windowsSocketPath = `(?:` + windowsBarePath + `|` + windowsQuotedPath + `)`
 )
 
 var (
 	codexHookEvents = []string{sessionStart, preToolUse, postToolUse, permissionRequest, userPromptSubmit, stop, sessionEnd}
 	zcodeHookEvents = []string{sessionStart, userPromptSubmit, preToolUse, permissionRequest, postToolUse, postToolUseFailure, stop}
 
-	windowsManagedHook = regexp.MustCompile(`^"[^"\x00-\x1f]+" hook --harness (codex|antigravity|zcode) --event ([A-Za-z]+)` + managedHookFlag + `(?: --socket "[^"\x00-\x1f]+")?$`)
-	posixCodexHook     = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness codex --event ([A-Za-z]+)(?: --socket ` + posixQuotedPath + `)?` + codexMarker + `$`)
-	posixZCodeHook     = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness zcode --event ([A-Za-z]+)` + managedHookFlag + `(?: --socket ` + posixQuotedPath + `)?$`)
-	legacyAntigravity  = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness antigravity --event ([A-Za-z]+)(?: --socket ` + posixQuotedPath + `)?$`)
-	legacyCodexHook    = regexp.MustCompile(`^(?:vibe-agent|[^\s'";&|<>()$\x60]+/vibe-agent|'(?:[^']*/)?vibe-agent'|"(?:[^"$\x60]*/)?vibe-agent")` +
+	// 裸路径只允许普通文件名字符，生成与识别共用同一份规则。
+	windowsSafePath    = regexp.MustCompile(`^` + windowsBarePath + `$`)
+	windowsManagedHook = regexp.MustCompile(`^(?:` + windowsBarePath + `|(?:` + regexp.QuoteMeta(windowsCmdPrefix) + `)?` + windowsQuotedPath + `)` +
+		` hook --harness (codex|antigravity|zcode) --event ([A-Za-z]+)` + managedHookSuffix(windowsSocketPath))
+	posixCodexHook    = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness codex --event ([A-Za-z]+)(?: --socket ` + posixQuotedPath + `)?` + codexMarker + `$`)
+	posixZCodeHook    = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness zcode --event ([A-Za-z]+)` + managedHookSuffix(posixQuotedPath))
+	legacyAntigravity = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness antigravity --event ([A-Za-z]+)(?: --socket ` + posixQuotedPath + `)?$`)
+	legacyCodexHook   = regexp.MustCompile(`^(?:vibe-agent|[^\s'";&|<>()$\x60]+/vibe-agent|'(?:[^']*/)?vibe-agent'|"(?:[^"$\x60]*/)?vibe-agent")` +
 		`[ \t]+hook[ \t]+--harness[ \t]+codex(?:[ \t]+--event[ \t]+([A-Za-z]+))?(?:[ \t]+--socket[ \t]+` + posixQuotedPath + `)?$`)
 )
 
@@ -65,27 +73,17 @@ func binaryPath(explicit string) (string, error) {
 
 func makeHook(goos, binary, socket, harness, event string) (commandHook, error) {
 	command, err := buildHookCommandForOS(goos, binary, socket, harness, event)
-	return commandHook{Type: "command", Command: command, Timeout: 2}, err
+	return commandHook{Type: "command", Command: command, Timeout: 5}, err
 }
 
 func buildHookCommandForOS(goos, binary, socket, harness, event string) (string, error) {
 	args := " hook --harness " + harness + " --event " + event
-	if goos == "windows" || harness == ZCode {
-		args += managedHookFlag
-	}
 	if goos == "windows" {
-		program, err := quoteWindowsHookPath(binary)
-		if err != nil {
-			return "", err
-		}
-		if socket != "" {
-			endpoint, err := quoteWindowsHookPath(socket)
-			if err != nil {
-				return "", err
-			}
-			args += " --socket " + endpoint
-		}
-		return program + args, nil
+		// 所有 Windows 宿主共用这一入口，默认端点无需作为第二个路径传入。
+		return windowsHookCommand(binary, omitDefaultHookSocket(goos, socket), args)
+	}
+	if harness == ZCode {
+		args += managedHookFlag
 	}
 	command := shellQuote(binary) + args
 	if socket != "" {
@@ -95,6 +93,28 @@ func buildHookCommandForOS(goos, binary, socket, harness, event string) (string,
 		command += codexMarker
 	}
 	return command, nil
+}
+
+func windowsHookCommand(binary, socket, args string) (string, error) {
+	// PowerShell 会把行首的双引号路径当成字符串。仅在路径需要引号时交给 cmd 执行。
+	if !windowsSafePath.MatchString(binary) || socket != "" && !windowsSafePath.MatchString(socket) {
+		program, err := quoteWindowsHookPath(binary)
+		if err != nil {
+			return "", err
+		}
+		binary = windowsCmdPrefix + program
+		if socket != "" {
+			socket, err = quoteWindowsHookPath(socket)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	if socket != "" {
+		args += " --socket " + socket
+	}
+	// 用不带引号的标记收尾，避免 cmd /c 剥离首尾引号。
+	return binary + args + managedHookFlag, nil
 }
 
 func quoteWindowsHookPath(path string) (string, error) {
@@ -108,6 +128,12 @@ func quoteWindowsHookPath(path string) (string, error) {
 
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+// 托管标记必须且只能出现一次，兼容端点参数前后的两种顺序。
+func managedHookSuffix(pathPattern string) string {
+	socket := ` --socket ` + pathPattern
+	return `(?:` + managedHookFlag + `(?:` + socket + `)?|` + socket + managedHookFlag + `)$`
 }
 
 func isManagedHookCommand(command, harness, event string) bool {

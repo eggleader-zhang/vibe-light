@@ -106,6 +106,88 @@ func TestHookBinaryMatches(t *testing.T) {
 	}
 }
 
+func TestWindowsHookMigration(t *testing.T) {
+	const (
+		bare   = `C:\Users\张三\vibe-agent.exe`
+		spaced = `C:\Users\John Doe\vibe-agent.exe`
+	)
+	for _, harness := range []string{Codex, Antigravity, ZCode} {
+		t.Run(harness, func(t *testing.T) {
+			dir := t.TempDir()
+			options := InstallOptions{
+				Codex: harness == Codex, Antigravity: harness == Antigravity, ZCode: harness == ZCode,
+				CodexDir: dir, GeminiDir: dir, ZCodeConfig: filepath.Join(dir, "hooks.json"),
+			}
+			target := options.targets()[0]
+			key := "hooks"
+			if harness == Antigravity {
+				key = "vibe-coding-light"
+			}
+			args := " hook --harness " + harness + " --event PreToolUse --vibe-agent-managed"
+			plain := bare + args
+			wrapped := `cmd.exe /d /c "` + spaced + `"` + args
+			legacy := `"` + bare + `"` + args + ` --socket "C:\用户 数据\daemon.addr"`
+			legacySpaced := `"` + spaced + `"` + args
+			user := plain + " && user-command"
+			seed := func(commands ...string) {
+				t.Helper()
+				hooks := []commandHook{{Type: "command", Command: user}}
+				for _, command := range commands {
+					hooks = append(hooks, commandHook{Type: "command", Command: command, Timeout: 2})
+				}
+				data, err := json.Marshal(map[string]map[string][]matchedHooks{key: {preToolUse: {{Hooks: hooks}}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, target.path, string(data))
+			}
+			check := func(binary string, want HookInspection) {
+				t.Helper()
+				if got, err := target.inspect("windows", binary); err != nil || got != want {
+					t.Fatalf("检查 %q 得到 %+v，期望 %+v，错误 %v", binary, got, want, err)
+				}
+			}
+			for _, test := range []struct{ binary, old, want string }{
+				{bare, legacy, plain}, {spaced, legacySpaced, wrapped},
+			} {
+				seed(test.old)
+				if !hookBinaryMatches(test.old, test.binary) {
+					t.Fatal("未提取出旧版命令的程序路径")
+				}
+				check(test.binary, HookInspection{HooksInstalled: true, PathMismatch: true})
+				for _, changed := range []bool{true, false} {
+					result, err := target.apply("windows", test.binary, defaultSocketPath(), false, false)
+					if err != nil || result.Changed != changed {
+						t.Fatalf("迁移或重复安装的变更标记为 %t，期望 %t，错误 %v", result.Changed, changed, err)
+					}
+				}
+				var root map[string]map[string]json.RawMessage
+				var groups []matchedHooks
+				decodeFile(t, readTestFile(t, target.path), &root)
+				decodeFile(t, root[key][preToolUse], &groups)
+				if len(groups) != 2 || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Command != user ||
+					len(groups[1].Hooks) != 1 || groups[1].Hooks[0].Command != test.want || groups[1].Hooks[0].Timeout != 5 {
+					t.Fatalf("迁移后命令错误或重复：%+v", groups)
+				}
+				check(test.binary, HookInspection{HooksInstalled: true})
+				check(`D:\other.exe`, HookInspection{HooksInstalled: true, PathMismatch: true})
+			}
+
+			seed(legacy, legacySpaced, plain, wrapped)
+			if err := Uninstall(options, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			var remaining map[string]map[string][]matchedHooks
+			decodeFile(t, readTestFile(t, target.path), &remaining)
+			groups := remaining[key][preToolUse]
+			if len(groups) != 1 || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Command != user {
+				t.Fatalf("卸载后未仅保留用户命令：%+v", groups)
+			}
+			check(bare, HookInspection{})
+		})
+	}
+}
+
 func TestUninstallMixedGroup(t *testing.T) {
 	for _, harness := range []string{Codex, Antigravity, ZCode} {
 		t.Run(harness, func(t *testing.T) {

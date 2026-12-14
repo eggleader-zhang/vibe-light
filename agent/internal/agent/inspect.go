@@ -104,7 +104,7 @@ func inspect(ctx context.Context, options InspectOptions, query func(context.Con
 	}
 	h := &result.Harnesses
 	for _, target := range dirs.targets() {
-		state, err := target.inspect(binary)
+		state, err := target.inspect(runtime.GOOS, binary)
 		if err != nil {
 			return Inspection{}, fmt.Errorf("检查 %s Hook 失败：%w", target.name, err)
 		}
@@ -122,7 +122,7 @@ func inspect(ctx context.Context, options InspectOptions, query func(context.Con
 		case ZCode:
 			h.ZCode.HookInspection = state
 			h.ZCode.ConfigPath = target.path
-			h.ZCode.Commands, err = zcodeCommands(runtime.GOOS, result.CurrentBinary, omitDefaultHookSocket(result.SocketPath))
+			h.ZCode.Commands, err = zcodeCommands(runtime.GOOS, result.CurrentBinary, omitDefaultHookSocket(runtime.GOOS, result.SocketPath))
 			if err != nil {
 				return Inspection{}, err
 			}
@@ -146,7 +146,7 @@ func isDirectory(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-func (target hookTarget) inspect(binary string) (HookInspection, error) {
+func (target hookTarget) inspect(goos, binary string) (HookInspection, error) {
 	if target.path == "" {
 		return HookInspection{}, nil
 	}
@@ -167,7 +167,9 @@ func (target hookTarget) inspect(binary string) (HookInspection, error) {
 	}
 	result := HookInspection{HooksInstalled: len(commands) > 0}
 	for _, command := range commands {
-		if !hookBinaryMatches(command, binary) {
+		// 旧版 Windows 命令即使路径没变，也需要桌面端重新安装以兼容 PowerShell。
+		legacy := goos == "windows" && strings.HasPrefix(strings.TrimSpace(command), `"`)
+		if legacy || !hookBinaryMatches(command, binary) {
 			result.PathMismatch = true
 			break
 		}
@@ -179,7 +181,8 @@ var hookProgram = regexp.MustCompile(`^(` + posixQuotedPath + `|"[^"]+"|[^'" \t]
 
 // 只解析安装器生成的可执行文件参数，不执行命令，也不把端点路径当作程序名。
 func hookBinaryMatches(command, binary string) bool {
-	match := hookProgram.FindStringSubmatch(strings.TrimSpace(command))
+	command = strings.TrimPrefix(strings.TrimSpace(command), windowsCmdPrefix)
+	match := hookProgram.FindStringSubmatch(command)
 	if match == nil {
 		return false
 	}
@@ -189,6 +192,9 @@ func hookBinaryMatches(command, binary string) bool {
 		program = strings.ReplaceAll(program[1:len(program)-1], `'\''`, "'")
 	case '"':
 		program = program[1 : len(program)-1]
+	}
+	if program == binary {
+		return true
 	}
 	path, err := filepath.Abs(program)
 	if err != nil {

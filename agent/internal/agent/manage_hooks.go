@@ -86,9 +86,9 @@ func (o InstallOptions) manageHooks(output io.Writer, remove bool) error {
 	for _, target := range o.targets() {
 		endpoint := socket
 		if target.harness == ZCode && o.SocketPath == "" {
-			endpoint = omitDefaultHookSocket(socket)
+			endpoint = omitDefaultHookSocket(runtime.GOOS, socket)
 		}
-		result, err := target.apply(binary, endpoint, remove, o.EnableCodexFeature)
+		result, err := target.apply(runtime.GOOS, binary, endpoint, remove, o.EnableCodexFeature)
 		if err != nil {
 			return fmt.Errorf("更新 %s Hook 失败：%w", target.name, err)
 		}
@@ -108,14 +108,14 @@ func (o InstallOptions) manageHooks(output io.Writer, remove bool) error {
 	return nil
 }
 
-func (target hookTarget) apply(binary, socket string, remove, enableFeature bool) (hookResult, error) {
+func (target hookTarget) apply(goos, binary, socket string, remove, enableFeature bool) (hookResult, error) {
 	result := hookResult{Harness: target.harness, Path: target.path}
 	if target.harness == ZCode && target.path == "" {
 		if remove {
 			result.Message = "未指定 --zcode-config，未修改文件。请在 ZCode Desktop 的 Settings → Hooks 中移除托管命令。"
 			return result, nil
 		}
-		commands, err := zcodeCommands(runtime.GOOS, binary, socket)
+		commands, err := zcodeCommands(goos, binary, socket)
 		result.Commands = commands
 		return result, err
 	}
@@ -124,7 +124,7 @@ func (target hookTarget) apply(binary, socket string, remove, enableFeature bool
 			managed, err := scanManagedHooks(root, target.harness, true)
 			return len(managed) > 0, err
 		}
-		return true, target.merge(root, runtime.GOOS, binary, socket)
+		return true, target.merge(root, goos, binary, socket)
 	})
 	if err != nil {
 		return result, err

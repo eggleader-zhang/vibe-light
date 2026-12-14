@@ -33,6 +33,9 @@ func WriteHooks(output io.Writer, options PrintHooksOptions) error {
 	if err != nil {
 		return err
 	}
+	if options.SocketPath == "" {
+		socket = omitDefaultHookSocket(options.OS, socket)
+	}
 	if options.Harness == ZCode {
 		return writeZCodeHooks(output, options.OS, binary, socket)
 	}
@@ -56,9 +59,6 @@ func (options PrintHooksOptions) paths() (string, string, error) {
 			return "", "", err
 		}
 		socket, err := ResolveSocket(options.ConfigPath, options.SocketPath)
-		if options.SocketPath == "" {
-			socket = omitDefaultHookSocket(socket)
-		}
 		return binary, socket, err
 	}
 
@@ -76,16 +76,20 @@ func (options PrintHooksOptions) paths() (string, string, error) {
 			return "", "", err
 		}
 		socket = config.SocketPath
-		if options.OS != "windows" && path.Clean(socket) == DefaultSocket {
-			socket = ""
-		}
 	}
 	return binary, socket, nil
 }
 
-func omitDefaultHookSocket(socket string) string {
-	defaultPath, err := absoluteSocket(defaultSocketPath())
-	if err == nil && (socket == defaultPath || runtime.GOOS == "windows" && strings.EqualFold(socket, defaultPath)) {
+func omitDefaultHookSocket(goos, socket string) string {
+	if socket == "" {
+		return ""
+	}
+	if goos == "windows" {
+		defaultPath, err := absoluteSocket(defaultSocketPath())
+		if err == nil && strings.EqualFold(socket, defaultPath) {
+			return ""
+		}
+	} else if path.Clean(socket) == DefaultSocket {
 		return ""
 	}
 	return socket

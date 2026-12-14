@@ -19,14 +19,14 @@ var zcodeEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "Pe
 func TestPrintHooksZCode(t *testing.T) {
 	isolatedAgentHome(t)
 	for _, test := range []struct{ goos, binary, socket, quotedBinary, quotedSocket string }{
-		{"windows", `C:\Program Files\代理\vibe-agent.exe`, `C:\本机 端点\daemon.addr`, `"C:\Program Files\代理\vibe-agent.exe"`, `"C:\本机 端点\daemon.addr"`},
+		{"windows", `C:\Program Files\代理\vibe-agent.exe`, `C:\本机 端点\daemon.addr`, `cmd.exe /d /c "C:\Program Files\代理\vibe-agent.exe"`, `"C:\本机 端点\daemon.addr"`},
 		{"darwin", `/用户/O'Neill/vibe-agent`, `/端点/O'Neill/daemon.sock`, `'/用户/O'\''Neill/vibe-agent'`, `'/端点/O'\''Neill/daemon.sock'`},
 		{"linux", `/opt/我的工具/vibe-agent`, `/本机 端点/daemon.sock`, `'/opt/我的工具/vibe-agent'`, `'/本机 端点/daemon.sock'`},
 	} {
 		t.Run(test.goos, func(t *testing.T) {
 			args := []string{"print-hooks", "--os", test.goos, "zcode", "--binary", test.binary}
-			assertZCodeCommands(t, agentOutput(t, args...), test.quotedBinary, "")
-			assertZCodeCommands(t, agentOutput(t, append(args, "--socket", test.socket)...), test.quotedBinary, test.quotedSocket)
+			assertZCodeCommands(t, test.goos, agentOutput(t, args...), test.quotedBinary, "")
+			assertZCodeCommands(t, test.goos, agentOutput(t, append(args, "--socket", test.socket)...), test.quotedBinary, test.quotedSocket)
 		})
 	}
 }
@@ -59,8 +59,23 @@ func TestPrintHooksConfig(t *testing.T) {
 	if got := agentOutput(t, "print-hooks", "zcode", "--config", config); strings.Contains(got, "--socket") {
 		t.Fatalf("生成命令包含默认端点：%s", got)
 	}
-	if got := agentOutput(t, "print-hooks", "zcode", "--config", config, "--socket", defaultSocket); strings.Count(got, "--socket ") != len(zcodeEvents) {
-		t.Fatalf("生成命令省略了显式端点：%s", got)
+	for _, harness := range []string{"codex", "antigravity", "zcode"} {
+		args := []string{"print-hooks", harness, "--os", "windows", "--binary", `C:\工具\vibe-agent.exe`, "--config", config}
+		if got := agentOutput(t, args...); strings.Contains(got, "--socket") || strings.Contains(got, "cmd.exe") ||
+			!strings.Contains(got, "vibe-agent.exe hook --harness "+harness+" --event PreToolUse --vibe-agent-managed") {
+			t.Errorf("%s 的 Windows 默认命令有误：%s", harness, got)
+		}
+		if got := agentOutput(t, append(args, "--socket", `D:\用户 端点\custom.addr`)...); !strings.Contains(got, "cmd.exe /d /c ") ||
+			!strings.Contains(got, " --socket ") || !strings.Contains(got, "custom.addr") {
+			t.Errorf("%s 的 Windows 自定义端点命令有误：%s", harness, got)
+		}
+	}
+	want := len(zcodeEvents)
+	if runtime.GOOS == "windows" {
+		want = 0
+	}
+	if got := agentOutput(t, "print-hooks", "zcode", "--config", config, "--socket", defaultSocket); strings.Count(got, "--socket ") != want {
+		t.Fatalf("显式指定默认端点时命令有误：%s", got)
 	}
 	writeConfig(foreignSocket)
 	if got := agentOutput(t, "print-hooks", "zcode", "--os", goos, "--config", config); strings.Count(got, "--socket "+quotedForeignSocket) != len(zcodeEvents) {
@@ -227,16 +242,20 @@ func agentOutput(t *testing.T, args ...string) string {
 	return output.String()
 }
 
-func assertZCodeCommands(t *testing.T, output, binary, socket string) {
+func assertZCodeCommands(t *testing.T, goos, output, binary, socket string) {
 	t.Helper()
 	if strings.Count(output, " hook --harness zcode --event ") != len(zcodeEvents) || strings.Contains(output, "SessionEnd") {
 		t.Fatalf("ZCode 事件有误：%s", output)
 	}
+	if socket != "" {
+		socket = " --socket " + socket
+	}
+	suffix := " --vibe-agent-managed" + socket
+	if goos == "windows" {
+		suffix = socket + " --vibe-agent-managed"
+	}
 	for _, event := range zcodeEvents {
-		line := binary + " hook --harness zcode --event " + event + " --vibe-agent-managed"
-		if socket != "" {
-			line += " --socket " + socket
-		}
+		line := binary + " hook --harness zcode --event " + event + suffix
 		if !strings.Contains(output, "\n"+event+"\n"+line+"\n") {
 			t.Errorf("缺少命令 %q，得到 %s", line, output)
 		}

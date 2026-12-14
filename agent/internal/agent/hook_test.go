@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,6 +42,22 @@ func TestHookPayload(t *testing.T) {
 	anti.ToolName = "run_command"
 	if anti.supported() {
 		t.Fatal("普通工具触发了 Antigravity 等待状态")
+	}
+}
+
+func TestHookBOMAndWorkingDirectory(t *testing.T) {
+	input := "\xef\xbb\xbf" + `{"session_id":"s","hook_event_name":"Stop","cwd":"/工作区/主目录","working_directory":"/其他"}`
+	got := readHook(HookOptions{Harness: Codex}, strings.NewReader(input))
+	if got.SessionID != "s" || got.Name != stop || got.Project != "主目录" {
+		t.Fatalf("带 BOM 的输入解析或目录优先级有误：%+v", got)
+	}
+	opts := HookOptions{Harness: ZCode, Event: sessionStart}
+	want := readHook(opts, strings.NewReader(`{"cwd":"C:\\工作区\\项目"}`))
+	for _, key := range []string{"working_directory", "workingDirectory", "root", "project_dir", "projectDir"} {
+		got := readHook(opts, strings.NewReader(`{"`+key+`":"C:\\工作区\\项目"}`))
+		if got.Project != "项目" || got.SessionID == "" || got.SessionID != want.SessionID {
+			t.Errorf("工作目录别名 %s 解析有误：%+v", key, got)
+		}
 	}
 }
 
@@ -102,8 +119,48 @@ func TestZCodeFallbackSessionID(t *testing.T) {
 			t.Errorf("%s 生成了回退会话标识，得到 %+v", harness, event)
 		}
 	}
-	if event := read(ZCode, `{"event":"Stop"}`); event.SessionID != "" {
-		t.Errorf("缺少工作目录和项目时生成了回退会话标识，得到 %+v", event)
+}
+
+func TestZCodeWorkingDirectoryFallback(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(map[string]string{"cwd": cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := HookOptions{Harness: ZCode, Event: sessionStart}
+	want := readHook(opts, bytes.NewReader(data))
+	if want.Project != filepath.Base(cwd) || !strings.HasPrefix(want.SessionID, "zcode-") {
+		t.Fatalf("工作目录未生成项目及会话标识：%+v", want)
+	}
+	for _, input := range []string{"", "非 JSON", "null", `{}`, `{"session_id":"残留","cwd":123}`} {
+		if got := readHook(opts, strings.NewReader(input)); got != want {
+			t.Errorf("输入 %q 未按工作目录回退：%+v", input, got)
+		}
+		forwarded := make(chan Event, 1)
+		runHook(t.Context(), opts, strings.NewReader(input), io.Discard, func(_ context.Context, e Event) {
+			forwarded <- e
+		})
+		select {
+		case got := <-forwarded:
+			if got != want {
+				t.Errorf("输入 %q 转发事件有误：%+v", input, got)
+			}
+		default:
+			t.Errorf("输入 %q 未转发事件", input)
+		}
+	}
+	end := readHook(HookOptions{Harness: ZCode}, strings.NewReader(`{"event":"Stop"}`))
+	if end.Name != stop || end.SessionID != want.SessionID || end.Project != want.Project {
+		t.Errorf("同一工作目录的结束事件未关联到原会话：%+v", end)
+	}
+	for _, harness := range []string{Codex, Antigravity, DSH} {
+		if got := readHook(HookOptions{Harness: harness, Event: stop}, strings.NewReader("非 JSON")); got.SessionID != "" || got.Project != "" {
+			t.Errorf("%s 不应使用工作目录回退：%+v", harness, got)
+		}
 	}
 }
 
@@ -162,6 +219,7 @@ func TestHookOutputWithoutDaemon(t *testing.T) {
 }
 
 func TestHookDeadline(t *testing.T) {
+	const minWait, maxWait = 1400 * time.Millisecond, 2 * time.Second
 	for _, test := range []struct{ harness, output string }{
 		{Antigravity, "{\"decision\":\"allow\"}\n"}, {ZCode, ""},
 	} {
@@ -172,7 +230,7 @@ func TestHookDeadline(t *testing.T) {
 			var output bytes.Buffer
 			start := time.Now()
 			RunHook(t.Context(), HookOptions{Harness: test.harness, Event: preToolUse}, input, &output)
-			if elapsed := time.Since(start); elapsed > 400*time.Millisecond || elapsed < 200*time.Millisecond || output.String() != test.output {
+			if elapsed := time.Since(start); elapsed > maxWait || elapsed < minWait || output.String() != test.output {
 				t.Fatalf("慢输入时耗时 %s，输出 %q", elapsed, output.String())
 			}
 		})
@@ -186,7 +244,7 @@ func TestHookDeadline(t *testing.T) {
 		start := time.Now()
 		runHook(t.Context(), HookOptions{Harness: Codex, Event: stop}, strings.NewReader(`{"session_id":"slow"}`), io.Discard,
 			func(ctx context.Context, event Event) { sendHook(ctx, client, event) })
-		if elapsed := time.Since(start); elapsed > 400*time.Millisecond || elapsed < 200*time.Millisecond {
+		if elapsed := time.Since(start); elapsed > maxWait || elapsed < minWait {
 			t.Fatalf("慢连接时耗时 %s", elapsed)
 		}
 	})

@@ -14,7 +14,7 @@ func TestBuildHookCommandForOS(t *testing.T) {
 			want := `'/用户/O'\''Neill/vibe agent' hook --harness codex --event PreToolUse --socket '/本机 端点/a.sock' # 由 vibe-agent 管理`
 			if goos == "windows" {
 				binary, socket = `C:\Program Files\O'Neill\vibe-agent.exe`, `C:\Users\张 三\daemon.addr`
-				want = `"C:\Program Files\O'Neill\vibe-agent.exe" hook --harness codex --event PreToolUse --vibe-agent-managed --socket "C:\Users\张 三\daemon.addr"`
+				want = `cmd.exe /d /c "C:\Program Files\O'Neill\vibe-agent.exe" hook --harness codex --event PreToolUse --socket "C:\Users\张 三\daemon.addr" --vibe-agent-managed`
 			}
 			command, err := buildHookCommandForOS(goos, binary, socket, Codex, preToolUse)
 			if err != nil || command != want || !isManagedHookCommand(command, Codex, preToolUse) {
@@ -35,6 +35,69 @@ func TestBuildHookCommandForOS(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWindowsHookCommand(t *testing.T) {
+	const (
+		binary  = `C:\Users\eggleader\AppData\Local\VibeLight\bin\vibe-agent.exe`
+		spaced  = `C:\Users\John Doe\AppData\Local\VibeLight\bin\vibe-agent.exe`
+		socket  = `D:/工作区/副本_1/daemon.addr`
+		wrapped = `cmd.exe /d /c "` + spaced + `"`
+	)
+	for _, harness := range []string{Codex, Antigravity, ZCode} {
+		t.Run(harness, func(t *testing.T) {
+			args := " hook --harness " + harness + " --event SessionStart"
+			for _, test := range []struct{ binary, socket, want string }{
+				{binary, "", binary + args},
+				{binary, defaultSocketPath(), binary + args},
+				{binary, socket, binary + args + " --socket " + socket},
+				{spaced, defaultSocketPath(), wrapped + args},
+				{spaced, socket, wrapped + args + ` --socket "` + socket + `"`},
+				{binary, `D:\John Doe\daemon.addr`, `cmd.exe /d /c "` + binary + `"` + args + ` --socket "D:\John Doe\daemon.addr"`},
+				{`C:\开发&测试\代理.exe`, "", `cmd.exe /d /c "C:\开发&测试\代理.exe"` + args},
+			} {
+				hook, err := makeHook("windows", test.binary, test.socket, harness, sessionStart)
+				want := test.want + " --vibe-agent-managed"
+				if err != nil || hook.Command != want || hook.Timeout != 5 || !isManagedHookCommand(hook.Command, harness, sessionStart) {
+					t.Errorf("得到 %+v，期望命令 %q 且超时 5 秒，错误 %v", hook, want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWindowsBareHookPath(t *testing.T) {
+	if windowsSafePath.MatchString("") || !windowsSafePath.MatchString(`C:\用户\代理_1.2/vibe-agent.exe`) {
+		t.Fatal("未正确区分空路径与普通 Windows 路径")
+	}
+	for _, char := range " \t\r\n\u00a0\u3000\"'&|<>()^%!$#;,`{}[]~@=*?" {
+		path := `C:\目录` + string(char) + `文件.exe`
+		if windowsSafePath.MatchString(path) || isManagedHookCommand(path+" hook --harness codex --event Stop --vibe-agent-managed", Codex, stop) {
+			t.Errorf("错误接受含 %q 的裸路径", char)
+		}
+	}
+}
+
+func TestManagedHookFlagOrder(t *testing.T) {
+	for _, test := range []struct{ program, socket string }{
+		{`C:\vibe-agent.exe`, `C:\daemon.addr`},
+		{`cmd.exe /d /c "C:\Program Files\vibe-agent.exe"`, `"C:\用户 端点\daemon.addr"`},
+		{`"C:\vibe-agent.exe"`, `"C:\daemon.addr"`},
+		{`'/opt/vibe-agent'`, `'/tmp/custom.sock'`},
+	} {
+		command := test.program + " hook --harness zcode --event Stop"
+		socket := " --socket " + test.socket
+		for _, suffix := range []string{managedHookFlag, managedHookFlag + socket, socket + managedHookFlag} {
+			if !isManagedHookCommand(command+suffix, ZCode, stop) {
+				t.Errorf("未识别托管命令 %q", command+suffix)
+			}
+		}
+		for _, suffix := range []string{socket, managedHookFlag + socket + managedHookFlag, socket + managedHookFlag + " && user-command"} {
+			if isManagedHookCommand(command+suffix, ZCode, stop) {
+				t.Errorf("误识别用户命令 %q", command+suffix)
+			}
+		}
 	}
 }
 
