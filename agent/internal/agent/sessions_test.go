@@ -8,6 +8,31 @@ import (
 	"home-hub-cloud/agent/internal/model"
 )
 
+func TestSessionTitleUpdates(t *testing.T) {
+	for _, harness := range []string{ZCode, Codex} {
+		t.Run(harness, func(t *testing.T) {
+			now := time.Unix(1796700000, 0)
+			table := make(sessionTable)
+			key := sessionKey{harness: harness, id: "s"}
+			for _, test := range []struct{ name, input, want string }{
+				{sessionStart, `{"session_id":"s"}`, ""},
+				{userPromptSubmit, `{"session_id":"s","prompt":"## 调研红绿灯\n补充说明"}`, "调研红绿灯"},
+				{userPromptSubmit, `{"session_id":"s","prompt":"继续"}`, "调研红绿灯"},
+				{preToolUse, `{"session_id":"s","session_title":"实现红绿灯"}`, "实现红绿灯"},
+				{userPromptSubmit, `{"session_id":"s","prompt":"好的"}`, "实现红绿灯"},
+				{stop, `{"session_id":"s","title":"红绿灯验收"}`, "红绿灯验收"},
+			} {
+				event := readHook(HookOptions{Harness: harness, Event: test.name}, strings.NewReader(test.input))
+				table.apply(event, now)
+				if got := table[key].agent.Title; got != test.want {
+					t.Fatalf("%s 后标题为 %q，期望 %q", test.name, got, test.want)
+				}
+				now = now.Add(time.Second)
+			}
+		})
+	}
+}
+
 func TestPermissionDebounce(t *testing.T) {
 	now := time.Unix(1796700000, 0)
 	table := make(sessionTable)

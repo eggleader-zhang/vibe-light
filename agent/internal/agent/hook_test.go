@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"home-hub-cloud/agent/internal/model"
 )
 
 func TestHookPayload(t *testing.T) {
@@ -42,6 +44,148 @@ func TestHookPayload(t *testing.T) {
 	anti.ToolName = "run_command"
 	if anti.supported() {
 		t.Fatal("普通工具触发了 Antigravity 等待状态")
+	}
+}
+
+func TestHookPromptTitle(t *testing.T) {
+	for _, harness := range []string{ZCode, Codex} {
+		t.Run(harness, func(t *testing.T) {
+			input := strings.NewReader(`{
+				"session_id":"s","hook_event_name":"UserPromptSubmit",
+				"prompt":" \r\n ## \n > - \n * \n > - ## *  排查\t中文　项目  sk-test-key 和 Bearer test-token  \r\n后续内容"
+			}`)
+			event := readHook(HookOptions{Harness: harness}, input)
+			if event.Name != userPromptSubmit || event.SessionID != "s" || event.Title != "" ||
+				event.FallbackTitle != "排查 中文 项目 [已脱敏] 和 Bearer [已脱敏]" || event.clean() != event {
+				t.Fatal("首行摘要或重复脱敏有误")
+			}
+			data, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(data, []byte(`"fallbackTitle"`)) || bytes.Contains(data, []byte("后续内容")) ||
+				bytes.Contains(data, []byte("test-key")) || bytes.Contains(data, []byte("test-token")) {
+				t.Fatal("转发事件未保留兜底标题或包含原始提示内容")
+			}
+		})
+	}
+}
+
+func TestHookTitleAliases(t *testing.T) {
+	for _, test := range []struct{ fields, title, fallback string }{
+		{`"title":"首选","session_title":"次选","prompt":"输入"`, "首选", ""},
+		{`"title":{},"session_title":" 会话 ","sessionTitle":"次选"`, "会话", ""},
+		{`"session_title":false,"sessionTitle":"会话","task_title":"任务"`, "会话", ""},
+		{`"task_title":"任务","taskTitle":"次选","prompt":"输入"`, "任务", ""},
+		{`"title":1,"task_title":[],"taskTitle":"任务"`, "任务", ""},
+		{`"title":" ","prompt":"## 输入","user_prompt":"次选"`, "", "输入"},
+		{`"prompt":[],"user_prompt":"* 输入","userPrompt":"次选"`, "", "输入"},
+		{`"prompt":{},"user_prompt":null,"userPrompt":"- 输入"`, "", "输入"},
+		{`"prompt":"#\n > - ","user_prompt":"## 输入\u2028下一行"`, "", "输入"},
+		{`"prompt":"#\n > - \n * ","transcript_path":123,"transcriptPath":{}`, "", ""},
+	} {
+		input := strings.NewReader(`{"session_id":"s",` + test.fields + `}`)
+		got := readHook(HookOptions{Harness: Codex, Event: userPromptSubmit}, input)
+		if got.SessionID != "s" || got.Title != test.title || got.FallbackTitle != test.fallback {
+			t.Errorf("标题别名 %s 的解析有误", test.fields)
+		}
+	}
+}
+
+func TestHookTitleLimit(t *testing.T) {
+	prefix := strings.Repeat("界", model.MaxTitle-8)
+	raw := prefix + " sk-test-credential 甲乙"
+	want := prefix + " [已脱敏] 甲"
+	got := Event{Title: raw, FallbackTitle: raw}.clean()
+	if got.Title != want || got.FallbackTitle != want {
+		t.Fatal("标题未在脱敏后按字符数截断")
+	}
+}
+
+func TestHookTranscriptTitle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "会话.jsonl")
+	input, err := json.Marshal(map[string]string{"session_id": "s", "hook_event_name": sessionStart, "transcript_path": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const summary = `{"type":"summary","summary":"  会话摘要  "}`
+	const firstUser = `{"role":"user","content":"## 首次提问\n第二行"}`
+	for _, test := range []struct{ name, data, title, fallback string }{
+		{"顶层摘要", summary, "会话摘要", ""},
+		{"用户消息之后的显式标题", firstUser + "\n" + `{"type":"custom-title","title":"更名 sk-test-key"}`, "更名 [已脱敏]", "首次提问"},
+		{"嵌套标题", `{"type":"session_meta","payload":{"title":{},"session_title":"会话标题"}}`, "会话标题", ""},
+		{"嵌套记录", `{"type":"event_msg","payload":{"type":"session_title","sessionTitle":"更新标题"}}`, "更新标题", ""},
+		{"顶层内容块", `{"role":"user","content":[{"type":"image","text":"忽略"},{"type":"text","text":"#"},{"type":"input_text","text":"> - 中文  输入\n下一行"}]}`, "", "中文 输入"},
+		{"嵌套消息", `{"type":"user","message":{"content":[{"type":"text","text":"* 检查 Bearer test-token"}]}}`, "", "检查 Bearer [已脱敏]"},
+		{"嵌套角色", `{"message":{"role":"user","content":"## 嵌套提问"}}`, "", "嵌套提问"},
+		{"继承用户类型", `{"type":"user","payload":{"message":{"content":"- 交叉嵌套"}}}`, "", "交叉嵌套"},
+		{"嵌套内容块", `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"排查问题"}]}}`, "", "排查问题"},
+		{"嵌套用户消息", `{"payload":{"type":"user_message","message":"# 提问"}}`, "", "提问"},
+		{"首条有效消息", `无效行
+{"role":"assistant","content":"助手回复","title":"忽略"}
+{"type":"user","content":" > - "}
+{"type":"user_message","content":"- 首条有效内容"}
+{"role":"user","content":"继续"}`, "", "首条有效内容"},
+		{"损坏文件", "无效 JSON\n{\"type\":", "", ""},
+		{"恰好达到读取上限的单行", strings.Repeat(" ", (64<<10)-len(summary)) + summary, "会话摘要", ""},
+		{"忽略上限外的记录", strings.Repeat("x", 64<<10) + "\n" + summary, "", ""},
+		{"保留超长行前的消息", firstUser + "\n" + strings.Repeat(" ", 64<<10) + summary, "", "首次提问"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(test.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, harness := range []string{Codex, ZCode} {
+				got := readHook(HookOptions{Harness: harness}, bytes.NewReader(input))
+				if got.SessionID != "s" || got.Name != sessionStart || got.Title != test.title || got.FallbackTitle != test.fallback {
+					t.Errorf("%s 从会话记录提取标题有误", harness)
+				}
+			}
+		})
+	}
+}
+
+func TestHookTranscriptPriority(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "会话.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"title":"记录标题"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ title, prompt, wantTitle, wantFallback string }{
+		{"显式标题", "输入", "显式标题", ""},
+		{"", "## 输入", "", "输入"},
+		{"", "", "记录标题", ""},
+	} {
+		data, err := json.Marshal(map[string]any{
+			"session_id": "s", "title": test.title, "prompt": test.prompt, "transcript_path": false, "transcriptPath": path,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := readHook(HookOptions{Harness: Codex, Event: sessionStart}, bytes.NewReader(data))
+		if got.Title != test.wantTitle || got.FallbackTitle != test.wantFallback {
+			t.Errorf("标题优先级有误，得到 %q 和 %q", got.Title, got.FallbackTitle)
+		}
+	}
+}
+
+func TestHookUnavailableTranscript(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{filepath.Join(dir, "不存在.jsonl"), dir, os.DevNull} {
+		data, err := json.Marshal(map[string]string{"session_id": "s", "transcript_path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		forwarded := make(chan Event, 1)
+		runHook(t.Context(), HookOptions{Harness: Codex, Event: sessionStart}, bytes.NewReader(data), io.Discard,
+			func(_ context.Context, event Event) { forwarded <- event })
+		select {
+		case event := <-forwarded:
+			if event.SessionID != "s" || event.Name != sessionStart || event.Title != "" || event.FallbackTitle != "" {
+				t.Error("会话记录不可用时转发的事件有误")
+			}
+		default:
+			t.Error("会话记录不可用时没有转发事件")
+		}
 	}
 }
 

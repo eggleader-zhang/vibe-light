@@ -37,20 +37,23 @@ const (
 	postInvocation     = "PostInvocation"
 	askQuestion        = "ask_question"
 
-	hookTimeout = 1500 * time.Millisecond
-	hookLimit   = 1 << 20
-	eventLimit  = 16 << 10
+	hookTimeout       = 1500 * time.Millisecond
+	transcriptTimeout = 150 * time.Millisecond
+	hookLimit         = 1 << 20
+	eventLimit        = 16 << 10
+	transcriptLimit   = 64 << 10
 )
 
 type Event struct {
-	Harness   string `json:"harness"`
-	SessionID string `json:"sessionId"`
-	Name      string `json:"event"`
-	Project   string `json:"project"`
-	Title     string `json:"title"`
-	Detail    string `json:"detail"`
-	ToolName  string `json:"toolName"`
-	FullyIdle *bool  `json:"fullyIdle,omitempty"`
+	Harness       string `json:"harness"`
+	SessionID     string `json:"sessionId"`
+	Name          string `json:"event"`
+	Project       string `json:"project"`
+	Title         string `json:"title"`
+	FallbackTitle string `json:"fallbackTitle,omitempty"`
+	Detail        string `json:"detail"`
+	ToolName      string `json:"toolName"`
+	FullyIdle     *bool  `json:"fullyIdle,omitempty"`
 }
 
 type HookOptions struct {
@@ -83,7 +86,16 @@ type hookPayload struct {
 	CamelProjectDir     json.RawMessage `json:"projectDir"`
 	Root                json.RawMessage `json:"root"`
 	Project             string          `json:"project"`
-	Title               string          `json:"title"`
+	Title               json.RawMessage `json:"title"`
+	SessionTitle        json.RawMessage `json:"session_title"`
+	CamelSessionTitle   json.RawMessage `json:"sessionTitle"`
+	TaskTitle           json.RawMessage `json:"task_title"`
+	CamelTaskTitle      json.RawMessage `json:"taskTitle"`
+	Prompt              json.RawMessage `json:"prompt"`
+	UserPrompt          json.RawMessage `json:"user_prompt"`
+	CamelUserPrompt     json.RawMessage `json:"userPrompt"`
+	TranscriptPath      json.RawMessage `json:"transcript_path"`
+	CamelTranscriptPath json.RawMessage `json:"transcriptPath"`
 	Detail              string          `json:"detail"`
 	FullyIdle           *bool           `json:"fullyIdle"`
 	ToolName            string          `json:"tool_name"`
@@ -208,7 +220,20 @@ func readHook(options HookOptions, input io.Reader) Event {
 	} else if event.Project == "" && cwd != "" {
 		event.Project = filepath.Base(cwd)
 	}
-	event.Title = payload.Title
+	event.Title = firstHookString(payload.Title, payload.SessionTitle, payload.CamelSessionTitle, payload.TaskTitle, payload.CamelTaskTitle)
+	if event.Title == "" {
+		for _, prompt := range []json.RawMessage{payload.Prompt, payload.UserPrompt, payload.CamelUserPrompt} {
+			event.FallbackTitle = extractSummaryTitle(firstHookString(prompt))
+			if event.FallbackTitle != "" {
+				break
+			}
+		}
+	}
+	if event.Title == "" && event.FallbackTitle == "" {
+		if path := firstHookString(payload.TranscriptPath, payload.CamelTranscriptPath); path != "" {
+			event.Title, event.FallbackTitle = readTranscriptTitle(path)
+		}
+	}
 	event.Detail = payload.Detail
 	event.FullyIdle = payload.FullyIdle
 	event.ToolName = firstText(payload.ToolName, payload.CamelToolName, payload.ToolCall.Name)
@@ -227,6 +252,153 @@ func firstHookString(values ...json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+// extractSummaryTitle 跳过空行和只有 Markdown 标记的行，保留首行正文。
+func extractSummaryTitle(raw string) string {
+	lines := strings.FieldsFuncSeq(raw, func(r rune) bool {
+		return r == '\r' || r == '\n' || r == '\u2028' || r == '\u2029'
+	})
+	for line := range lines {
+		line = strings.TrimLeft(model.CleanText(line, 0), "#> ")
+		for strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ") {
+			line = strings.TrimLeft(line[2:], "#> ")
+		}
+		if line != "" && line != "-" && line != "*" {
+			return line
+		}
+	}
+	return ""
+}
+
+type transcriptRecord struct {
+	Type              string          `json:"type"`
+	Role              string          `json:"role"`
+	Title             json.RawMessage `json:"title"`
+	SessionTitle      json.RawMessage `json:"session_title"`
+	CamelSessionTitle json.RawMessage `json:"sessionTitle"`
+	CustomTitle       json.RawMessage `json:"customTitle"`
+	Summary           json.RawMessage `json:"summary"`
+	Content           json.RawMessage `json:"content"`
+	Message           json.RawMessage `json:"message"`
+}
+
+func (r transcriptRecord) isTitle() bool {
+	switch r.Type {
+	case "summary", "title", "custom-title", "session_title", "session_meta":
+		return true
+	}
+	return false
+}
+
+func (r transcriptRecord) title() string {
+	return firstHookString(r.Title, r.SessionTitle, r.CamelSessionTitle, r.CustomTitle, r.Summary)
+}
+
+func (r transcriptRecord) isUser(parentUser bool) bool {
+	if r.Role != "" {
+		return r.Role == "user"
+	}
+	return parentUser || r.Type == "user" || r.Type == "user_message"
+}
+
+func (r transcriptRecord) userTitle(parentUser bool) string {
+	user := r.isUser(parentUser)
+	if user {
+		if title := transcriptContentTitle(r.Content); title != "" {
+			return title
+		}
+		if text := firstHookString(r.Message); text != "" {
+			return extractSummaryTitle(text)
+		}
+	}
+	var message transcriptRecord
+	if len(r.Message) != 0 && json.Unmarshal(r.Message, &message) == nil && message.isUser(user) {
+		return transcriptContentTitle(message.Content)
+	}
+	return ""
+}
+
+func transcriptContentTitle(content json.RawMessage) string {
+	if len(content) == 0 || content[0] != '[' {
+		return extractSummaryTitle(firstHookString(content))
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(content, &blocks) != nil {
+		return ""
+	}
+	for _, block := range blocks {
+		if block.Type == "text" || block.Type == "input_text" {
+			if title := extractSummaryTitle(block.Text); title != "" {
+				return title
+			}
+		}
+	}
+	return ""
+}
+
+func readTranscriptPrefix(path string) []byte {
+	// 打开前排除管道等特殊文件，避免等待写入端。打开后再核对文件类型。
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	if opened, err := file.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(file, transcriptLimit))
+	if err != nil {
+		return nil
+	}
+	return bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+}
+
+func readTranscriptTitle(path string) (explicitTitle, fallbackTitle string) {
+	// 挂载盘响应缓慢时跳过标题，给本地上报留出时间。
+	ready := make(chan []byte, 1)
+	go func() { ready <- readTranscriptPrefix(path) }()
+	var data []byte
+	select {
+	case data = <-ready:
+	case <-time.After(transcriptTimeout):
+		return "", ""
+	}
+	for line := range bytes.Lines(data) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		var record struct {
+			transcriptRecord
+			Payload transcriptRecord `json:"payload"`
+		}
+		if json.Unmarshal(line, &record) != nil {
+			continue
+		}
+		payload := record.Payload
+		if record.isTitle() || payload.isTitle() {
+			explicitTitle = firstText(record.title(), payload.title())
+			if explicitTitle != "" {
+				return strings.TrimSpace(explicitTitle), fallbackTitle
+			}
+		}
+		// 首条有效用户消息只作兜底，后面仍可能出现显式标题。
+		if fallbackTitle == "" {
+			fallbackTitle = record.userTitle(false)
+			if fallbackTitle == "" {
+				fallbackTitle = payload.userTitle(record.isUser(false))
+			}
+		}
+	}
+	return "", fallbackTitle
 }
 
 // zcodeLocation 归一化工作目录，同时为显示保留目录名的大小写。
@@ -293,6 +465,7 @@ func (e Event) clean() Event {
 	e.SessionID = model.CleanText(e.SessionID, model.MaxSessionID)
 	e.Project = redact(e.Project, model.MaxProject)
 	e.Title = redact(e.Title, model.MaxTitle)
+	e.FallbackTitle = redact(e.FallbackTitle, model.MaxTitle)
 	e.Detail = redact(e.Detail, model.MaxDetail)
 	e.ToolName = redact(e.ToolName, model.MaxDetail)
 	return e

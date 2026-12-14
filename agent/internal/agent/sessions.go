@@ -165,7 +165,11 @@ func updateAgent(current model.Agent, event Event, state model.State, now time.T
 	current.SessionID = event.SessionID
 	current.Harness = event.Harness
 	current.Project = firstText(event.Project, current.Project)
-	current.Title = firstText(event.Title, current.Title)
+	if event.Title != "" {
+		current.Title = event.Title
+	} else if current.Title == "" && event.FallbackTitle != "" {
+		current.Title = event.FallbackTitle
+	}
 	current.State = state
 	current.Detail = event.Detail
 	current.UpdatedAt = now.Unix()
