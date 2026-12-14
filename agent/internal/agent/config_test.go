@@ -89,6 +89,8 @@ func TestSaveConfigAtomic(t *testing.T) {
 	checkMode(dir, 0700)
 	checkMode(filepath.Dir(dir), 0700)
 	original := checkMode(path, 0600)
+	// Windows 下 Go 的 os.Stat 延迟加载文件标识，覆盖前先触发加载才能比较替换前后的实体。
+	_ = os.SameFile(original, original)
 	cfg.RelayURL = "https://relay.example/home-hub"
 	var stored Config
 	if json.Unmarshal(readTestFile(t, path), &stored) != nil || stored != cfg {
