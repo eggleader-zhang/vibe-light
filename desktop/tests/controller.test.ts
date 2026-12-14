@@ -89,3 +89,49 @@ test('DeepSeek 开关仅合并会话目录，暂停期间不启动代理', async
   assert.deepEqual(order, ['保存', '检测', '保存', '检测'])
   assert.equal(runtime.state.prefs.paused, true)
 })
+
+test('更新设置独立保存，拒绝无效地址并限制可打开的仓库发布页', async t => {
+  const work = join(process.cwd(), '.work')
+  mkdirSync(work, { recursive: true })
+  const userData = mkdtempSync(join(work, 'update-controller-'))
+  const opened: string[] = []
+  const runtime = new Controller({
+    appPath: userData, resourcesPath: userData, packaged: true, userData, version: '1.0.0',
+    vibeReleaseTag: 'main-20261214-c278fc7', vibeUpdateRepo: 'example/app',
+  }, { read: async () => false, write: async () => {} },
+  { openExternal: async url => { opened.push(url) }, reveal: () => {}, quit: () => {} })
+  t.after(async () => { await runtime.dispose(); rmSync(userData, { recursive: true, force: true }) })
+  assert.equal(runtime.state.update.currentTag, 'main-20261214-c278fc7')
+  assert.equal(runtime.state.prefs.includePrerelease, true)
+  runtime.store.update({ paused: true })
+  const settings = { updateSource: 'mirror', updateMirrorUrl: 'https://mirror.test', includePrerelease: false } as const
+  await runtime.saveUpdateSettings(settings)
+  assert.equal(runtime.state.prefs.includePrerelease, false)
+  assert.equal(runtime.state.prefs.paused, true)
+  await assert.rejects(runtime.saveUpdateSettings({ ...settings, updateMirrorUrl: 'http://x:y@mirror.test' }), /用户名/)
+  assert.equal(runtime.state.prefs.updateMirrorUrl, 'https://mirror.test/')
+  await assert.rejects(runtime.openReleasePage())
+  runtime.state.update.releaseUrl = 'https://github.com/example/other/releases'
+  await assert.rejects(runtime.openReleasePage())
+  runtime.state.update.releaseUrl = 'https://github.com/example/app/releases/tag/v2.0.0'
+  await runtime.openReleasePage()
+  assert.deepEqual(opened, [runtime.state.update.releaseUrl])
+})
+
+test('启动十五秒后只静默检查一次，提前退出时取消定时任务', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  const first = fixture(t).runtime, second = fixture(t).runtime
+  const calls: unknown[] = []
+  for (const runtime of [first, second]) {
+    t.mock.method(runtime, 'refresh', async () => {})
+    t.mock.method(runtime.updater, 'checkForUpdates', async (options: unknown) => { calls.push(options) })
+    await runtime.initialize()
+  }
+  t.mock.timers.tick(14999)
+  assert.equal(calls.length, 0)
+  await first.dispose()
+  t.mock.timers.tick(1)
+  assert.deepEqual(calls, [{ silent: true }])
+  t.mock.timers.tick(30000)
+  assert.equal(calls.length, 1)
+})

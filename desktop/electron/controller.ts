@@ -1,10 +1,27 @@
 import { hostname } from 'node:os'
-import { extname, isAbsolute } from 'node:path'
+import { extname, isAbsolute, join } from 'node:path'
 import { normalizeRelayUrl, redactLog } from '../shared/helpers.ts'
-import type { DesktopSnapshot, Harness, Inspection, SetupInput, SetupProgress } from '../shared/types.ts'
+import { isSafeReleaseUrl, normalizeMirrorUrl } from '../shared/update.ts'
+import type { DesktopSnapshot, Harness, Inspection, SetupInput, SetupProgress, UpdateSettingsInput } from '../shared/types.ts'
 import { LogBuffer } from './logs.ts'
 import { Sidecar } from './sidecar.ts'
 import { PreferenceStore } from './store.ts'
+import { Updater } from './updater.ts'
+
+interface DesktopPaths {
+  appPath: string
+  resourcesPath: string
+  packaged: boolean
+  userData: string
+  version: string
+  vibeUpdateRepo?: string
+  vibeReleaseTag?: string
+}
+interface UpdateHost {
+  openExternal(url: string): Promise<void>
+  reveal(path: string): void
+  quit(): void
+}
 
 interface LoginItems {
   read(): Promise<boolean>
@@ -25,19 +42,27 @@ export class Controller {
   readonly logs = new LogBuffer()
   readonly store: PreferenceStore
   readonly agent: Sidecar
+  readonly updater: Updater
   readonly state: DesktopSnapshot
   onChange: () => void = () => {}
   private timer?: NodeJS.Timeout
+  private updateTimer?: NodeJS.Timeout
+  private host?: UpdateHost
   private polling = false
   private epoch = 0
   private closing = false
   private login: LoginItems
 
-  constructor(paths: { appPath: string; resourcesPath: string; packaged: boolean; userData: string; version: string }, login: LoginItems) {
+  constructor(paths: DesktopPaths, login: LoginItems, host?: UpdateHost) {
     this.login = login
-    this.store = new PreferenceStore(paths.userData, message => this.log(message))
+    this.host = host
+    const currentTag = paths.vibeReleaseTag?.trim()
+    this.store = new PreferenceStore(paths.userData, message => this.log(message), currentTag)
+    this.updater = new Updater({ currentTag, repo: paths.vibeUpdateRepo, version: paths.version, packaged: paths.packaged,
+      downloadDir: join(paths.userData, 'updates'), getSettings: () => this.store.value,
+      onChange: () => this.changed(), log: message => this.log(message), quit: host?.quit, reveal: host?.reveal })
     this.state = {
-      revision: 0, version: paths.version, hostname: hostname(), prefs: this.store.value,
+      revision: 0, version: paths.version, hostname: hostname(), prefs: this.store.value, update: this.updater.state,
       inspection: null, status: null, error: '', statusError: '', autostart: false, busy: false, progress: null,
     }
     this.agent = new Sidecar({ ...paths, log: (source, text) => this.logs.add(source, text),
@@ -59,7 +84,7 @@ export class Controller {
   private log(message: string) { this.logs.add('应用', message) }
 
   private async operation<T>(work: () => Promise<T>): Promise<T> {
-    if (this.closing) throw new Error('应用正在退出。')
+    if (this.closing || this.state.update.phase === 'installing') throw new Error('应用正在退出。')
     if (this.state.busy) throw new Error('上一项操作仍在进行，请稍候。')
     this.state.busy = true
     this.epoch++
@@ -102,8 +127,40 @@ export class Controller {
 
   async initialize() {
     try { await this.refresh() } catch { /* 检测错误随快照展示，设置页仍可重试。 */ }
-    if (!this.closing) this.timer = setInterval(() => void this.poll(), 2000)
+    if (this.closing) return
+    this.timer = setInterval(() => void this.poll(), 2000)
+    this.updateTimer = setTimeout(() => {
+      if (!this.closing && this.state.update.phase === 'idle') void this.updater.checkForUpdates({ silent: true })
+    }, 15000)
+    this.updateTimer.unref()
   }
+
+  checkUpdate() { return this.updater.checkForUpdates() }
+  downloadUpdate() { return this.updater.downloadUpdate() }
+  async installUpdate() {
+    if (this.state.busy) throw new Error('请等待当前操作完成后再安装。')
+    await this.updater.installUpdate()
+  }
+  revealUpdateFile() { return this.updater.revealUpdateFile() }
+  async openReleasePage() {
+    const { releaseUrl, repo } = this.state.update
+    if (!this.host || !isSafeReleaseUrl(releaseUrl, repo)) throw new Error('发布页地址无效。')
+    await this.host.openExternal(releaseUrl)
+  }
+  async saveUpdateSettings(input: UpdateSettingsInput) {
+    if (this.closing || this.updater.busy) throw new Error('更新操作进行中，请稍后保存。')
+    if (!input || (input.updateSource !== 'github' && input.updateSource !== 'mirror') ||
+      typeof input.updateMirrorUrl !== 'string' || typeof input.includePrerelease !== 'boolean') {
+      throw new Error('更新设置格式无效。')
+    }
+    const { updateSource, includePrerelease } = input
+    const updateMirrorUrl = normalizeMirrorUrl(input.updateMirrorUrl)
+    const changedChannel = includePrerelease !== this.store.value.includePrerelease
+    this.store.update({ updateSource, updateMirrorUrl, includePrerelease })
+    if (changedChannel) this.updater.reset()
+    else this.changed()
+  }
+
   refresh() {
     return this.operation(async () => {
       try {
@@ -278,6 +335,7 @@ export class Controller {
     this.closing = true
     this.epoch++
     clearInterval(this.timer)
-    await this.agent.dispose()
+    clearTimeout(this.updateTimer)
+    await Promise.all([this.agent.dispose(), this.updater.dispose()])
   }
 }

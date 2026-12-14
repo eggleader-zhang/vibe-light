@@ -4,6 +4,7 @@ import { normalizeRelayUrl } from '../shared/helpers.ts'
 import type { DesktopSnapshot, SetupInput } from '../shared/types.ts'
 import { Icon, IconButton } from './ui.tsx'
 import type { RunAction } from './ui.tsx'
+import { UpdateSettings } from './Update.tsx'
 
 const steps = ['验证公网连通性', '自动检测并配置本机 Agent Hooks', '开启后台常驻与开机自启']
 
@@ -93,6 +94,7 @@ export function Settings({ state, onDone, run }: { state: DesktopSnapshot; onDon
       {error && <p role="alert" className="error-box">{error}</p>}
       {state.error && <button className="text-button" type="button" disabled={state.busy}
         onClick={() => void run(() => window.vibeDesktop.refresh())}>重新检测</button>}
+      <UpdateSettings state={state} run={run} />
     </main>
     <footer className="setup-footer"><button className="primary" type="submit" form="connection" disabled={state.busy || Boolean(urlError)}>
       {state.busy ? <><span className="spinner" />正在处理…</> : <>连接并自动适配<Icon name="arrow" size={17} /></>}</button></footer>

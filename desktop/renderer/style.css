@@ -154,5 +154,49 @@ input::placeholder { color: #81837f; }
 .notice { position: absolute; bottom: 60px; left: 14px; right: 14px; border: 1px solid #ffffff26; border-radius: 9px; background: #323733; color: #c7e1cc;
   padding: 6px 8px 6px 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; overflow-wrap: anywhere; font-size: 12px; box-shadow: 0 5px 20px #0005; }
 .loading { padding: 24px; color: var(--muted); font-size: 12px; }
+.update-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.update-row > svg, .update-row .spinner { flex: none; }
+.update-banner { min-height: 41px; margin-top: 11px; padding: 7px 10px; font-size: 11.5px; color: var(--amber);
+  border: 1px solid #edc18032; border-radius: 10px; background: linear-gradient(110deg,#efba6717,#efba6707); }
+.update-banner.ready { color: var(--green); border-color: #84d9a930; background: linear-gradient(110deg,#84d9a914,#84d9a905); }
+.update-label, .update-version code { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.update-label code { font-size: 10.5px; }
+.update-label small { margin-left: 7px; font-size: 10px; color: #b4c3b9; }
+.update-action { margin-left: auto; color: inherit; border-color: #edc18040; background: #edc1800e; font-weight: 600; }
+.ready .update-action { border-color: #84d9a940; background: #84d9a90e; }
+.update-progress { flex: 1; min-width: 0; font-size: 11px; }
+.update-progress .update-row { flex-wrap: wrap; gap: 4px 9px; }
+.update-progress b { margin-left: 3px; font-weight: 500; }
+.update-speed { margin-left: auto; color: #d6d3ca; font-size: 10.5px; }
+.update-progress progress { display: block; width: 100%; height: 3px; margin-top: 6px; border: 0; appearance: none; }
+.update-progress progress::-webkit-progress-bar { background: #ffffff19; border-radius: 3px; overflow: hidden; }
+.update-progress progress::-webkit-progress-value { background: var(--amber); border-radius: 3px; transition: width .2s; }
+.update-progress progress:indeterminate::-webkit-progress-bar { background: linear-gradient(90deg,#ffffff12,#edc18080,#ffffff12); }
+.panel-content > .update-banner + .live-section .section-heading { margin-top: 14px; }
+.update-settings { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 12px; }
+.update-settings .small-button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.update-settings .release-link { color: var(--amber); margin-left: auto; font-size: 11px; }
+.release-link svg { transform: rotate(-45deg); }
+.update-version { margin: 13px 0 8px; font-size: 11.5px; color: var(--muted); }
+.update-version span { flex: none; }
+.update-version code { color: #d6d9d1; font-size: 10.5px; }
+.update-version button, .mirror-form .update-row button, .update-manual button { margin-left: auto; }
+.update-settings p.green { font-size: 11px; gap: 4px; }
+.update-manual { font-size: 11px; color: #b8b9b5; line-height: 1.6; margin-top: 8px; }
+.update-manual code { display: block; margin-top: 6px; background: #11131578; padding: 7px 9px; border-radius: 6px;
+  color: #c1c6bc; font-size: 10px; overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
+.source-label { margin: 15px 0 7px; font-weight: 560; }
+.update-sources { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: #111315a3;
+  border: 1px solid var(--line); border-radius: 9px; }
+.update-sources button { min-width: 0; padding: 6px 4px; background: transparent; color: var(--muted); font-size: 11.5px;
+  border-radius: 6px; border: 1px solid transparent; }
+.update-sources button:hover:enabled { color: #f6e9d4; }
+.update-sources button[aria-pressed=true] { color: var(--amber); background: #edc18013; border-color: #edc1802e; }
+.mirror-form { margin: 12px 0; }
+.mirror-form .update-row { margin-bottom: 6px; }
+.mirror-form .mono.small-button { font-size: 10px; color: #d9c39f; }
+.mirror-form .field { padding-right: 6px; }
+.mirror-form .preview code { user-select: all; }
+.preview-option { justify-content: space-between; margin-top: 15px; }
 @media (max-width: 360px) { .panel-content, .setup-content { padding-left: 12px; padding-right: 12px; } .harness-row { gap: 5px; margin: 0 8px; } .panel-footer { padding-inline: 8px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 3s !important; transition: none !important; } }

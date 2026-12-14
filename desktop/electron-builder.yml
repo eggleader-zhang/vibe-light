@@ -15,6 +15,7 @@ extraResources:
       - vibe-agent.exe
 npmRebuild: false
 nodeGypRebuild: false
+afterPack: scripts/after-pack.mjs
 mac:
   target:
     - target: zip
@@ -31,6 +32,7 @@ win:
   icon: resources/icons/icon.ico
   artifactName: Vibe-Light-Windows-x64-portable.zip
 nsis:
+  runAfterFinish: true
   artifactName: Vibe-Light-Windows-x64-Setup.exe
   oneClick: false
   perMachine: false

@@ -1,0 +1,347 @@
+name: Vibe Light 构建与发布
+
+'on':
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'plans/**'
+      - 'LICENSE'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '指定发布标签，留空时按所选分支或标签自动生成'
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+# 同一分支或发布标签串行执行，避免同时替换同一版本的附件。
+concurrency:
+  group: release-${{ github.event.inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      semver: ${{ steps.resolve.outputs.semver }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+      publish: ${{ steps.resolve.outputs.publish }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 确定发布标签、打包版本和提交
+        id: resolve
+        shell: bash
+        env:
+          DISPATCH_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -n "${DISPATCH_RELEASE_TAG:-}" ]]; then
+            version="$DISPATCH_RELEASE_TAG"
+          elif [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == v* ]]; then
+            version="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            # 使用提交日期，重跑同一提交时保持标签不变。
+            commit_date="$(TZ=UTC git show -s --format=%cd --date=format:%Y%m%d "$sha")"
+            version="main-${commit_date}-${sha:0:7}"
+          else
+            version=dev
+          fi
+
+          prerelease=false
+          publish=false
+          if [[ "$version" != dev ]]; then
+            if [[ "$version" == [Ll][Aa][Tt][Ee][Ss][Tt] || ! "$version" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,127}$ ]] ||
+               ! git check-ref-format "refs/tags/$version"; then
+              printf '发布标签格式无效或使用了保留名称 latest。\n' >&2
+              exit 1
+            fi
+            # 轻量标签直接指向提交，附注标签需要取解引用后的提交。
+            refs="$(git ls-remote --tags origin "refs/tags/$version" "refs/tags/$version^{}")"
+            tagged_sha="$(awk 'NR == 1 || $2 ~ /\^\{\}$/ { sha = $1 } END { print sha }' <<< "$refs")"
+            if [[ -n "$tagged_sha" && "$tagged_sha" != "$sha" ]]; then
+              printf '标签 %s 指向 %s，本次检出的提交为 %s。\n' "$version" "$tagged_sha" "$sha" >&2
+              exit 1
+            fi
+            publish=true
+            if [[ "$version" == main-* ]]; then
+              prerelease=true
+            fi
+          fi
+
+          # 与本地打包共用转换规则，保留原标签并处理短 SHA 中的前导零。
+          semver="$(scripts/build_desktop.sh "$version" --print-semver)"
+          {
+            printf 'version=%s\nsemver=%s\n' "$version" "$semver"
+            printf 'prerelease=%s\npublish=%s\nsha=%s\n' "$prerelease" "$publish" "$sha"
+          } >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: [version]
+    runs-on: macos-15
+    permissions:
+      contents: read
+    env: &build-env
+      VERSION: ${{ needs.version.outputs.version }}
+      SEMVER: ${{ needs.version.outputs.semver }}
+    steps:
+      # 三端检出同一提交，复用工具链配置和桌面测试步骤。
+      - &checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - &setup-go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache: true
+          cache-dependency-path: agent/go.sum
+      - &setup-node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+      - &test-go-race
+        name: 检查 Go 代码并运行竞态测试
+        working-directory: agent
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: 编译并放置 macOS ARM64 引擎
+        working-directory: agent
+        run: |
+          # 契约测试按 Node.js 平台和架构查找引擎，架构不符会跳过测试。
+          test "$(node -p 'process.platform + "-" + process.arch')" = darwin-arm64
+          mkdir -p ../dist ../desktop/resources/bin/mac-arm64
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o ../dist/vibe-agent-darwin-arm64 ./cmd/vibe-agent
+          cp ../dist/vibe-agent-darwin-arm64 ../desktop/resources/bin/mac-arm64/vibe-agent
+          chmod 0755 ../desktop/resources/bin/mac-arm64/vibe-agent
+          test "$(../desktop/resources/bin/mac-arm64/vibe-agent version)" = "$VERSION"
+      - &build-desktop
+        name: 安装依赖、检查类型、测试并构建桌面端
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: 打包并校验 macOS 桌面版和引擎
+        working-directory: desktop
+        run: |
+          # 在原生 macOS 上由 afterPack 为应用执行临时签名。
+          npx electron-builder --mac --arm64 --publish never \
+            --config.extraMetadata.version="$SEMVER" \
+            --config.extraMetadata.vibeReleaseTag="$VERSION" \
+            --config.extraMetadata.vibeUpdateRepo="$GITHUB_REPOSITORY"
+          cp release/Vibe-Light-macOS-arm64.zip ../dist/
+          test -s ../dist/Vibe-Light-macOS-arm64.zip
+          test -s ../dist/vibe-agent-darwin-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: |
+            dist/Vibe-Light-macOS-arm64.zip
+            dist/vibe-agent-darwin-arm64
+          if-no-files-found: error
+
+  build-windows:
+    needs: [version]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env: *build-env
+    steps:
+      - *checkout
+      - *setup-go
+      - *setup-node
+      - name: 检查 Go 代码并运行原生 Windows 测试
+        working-directory: agent
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: 编译并放置 Windows x64 引擎
+        working-directory: agent
+        run: |
+          test "$(node -p 'process.platform + "-" + process.arch')" = win32-x64
+          mkdir -p ../dist ../desktop/resources/bin/win-x64
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o ../dist/vibe-agent-windows-amd64.exe ./cmd/vibe-agent
+          cp ../dist/vibe-agent-windows-amd64.exe ../desktop/resources/bin/win-x64/vibe-agent.exe
+          test "$(../desktop/resources/bin/win-x64/vibe-agent.exe version)" = "$VERSION"
+      - *build-desktop
+      - name: 打包并校验 Windows 安装版、便携版和引擎
+        working-directory: desktop
+        run: |
+          npx electron-builder --win --x64 --publish never \
+            --config.extraMetadata.version="$SEMVER" \
+            --config.extraMetadata.vibeReleaseTag="$VERSION" \
+            --config.extraMetadata.vibeUpdateRepo="$GITHUB_REPOSITORY"
+          cp release/Vibe-Light-Windows-x64-Setup.exe release/Vibe-Light-Windows-x64-portable.zip ../dist/
+          test -s ../dist/Vibe-Light-Windows-x64-Setup.exe
+          test -s ../dist/Vibe-Light-Windows-x64-portable.zip
+          test -s ../dist/vibe-agent-windows-amd64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/Vibe-Light-Windows-x64-Setup.exe
+            dist/Vibe-Light-Windows-x64-portable.zip
+            dist/vibe-agent-windows-amd64.exe
+          if-no-files-found: error
+
+  build-linux:
+    needs: [version]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env: *build-env
+    steps:
+      - *checkout
+      - *setup-go
+      - *setup-node
+      - *test-go-race
+      - name: 编译并放置 Linux x64 引擎
+        working-directory: agent
+        run: |
+          test "$(node -p 'process.platform + "-" + process.arch')" = linux-x64
+          mkdir -p ../dist ../desktop/resources/bin/linux-x64
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o ../dist/vibe-agent-linux-amd64 ./cmd/vibe-agent
+          cp ../dist/vibe-agent-linux-amd64 ../desktop/resources/bin/linux-x64/vibe-agent
+          chmod 0755 ../desktop/resources/bin/linux-x64/vibe-agent
+          test "$(../desktop/resources/bin/linux-x64/vibe-agent version)" = "$VERSION"
+      - *build-desktop
+      - name: 打包并校验 Linux AppImage、deb 和引擎
+        working-directory: desktop
+        run: |
+          npx electron-builder --linux --x64 --publish never \
+            --config.extraMetadata.version="$SEMVER" \
+            --config.extraMetadata.vibeReleaseTag="$VERSION" \
+            --config.extraMetadata.vibeUpdateRepo="$GITHUB_REPOSITORY"
+          cp release/Vibe-Light-Linux-x64.AppImage release/Vibe-Light-Linux-x64.deb ../dist/
+          test -s ../dist/Vibe-Light-Linux-x64.AppImage
+          test -s ../dist/Vibe-Light-Linux-x64.deb
+          test -s ../dist/vibe-agent-linux-amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: |
+            dist/Vibe-Light-Linux-x64.AppImage
+            dist/Vibe-Light-Linux-x64.deb
+            dist/vibe-agent-linux-amd64
+          if-no-files-found: error
+
+  release:
+    needs: [version, build-macos, build-windows, build-linux]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist/release/
+          merge-multiple: true
+      - name: 校验全部产物并发布到 GitHub Releases
+        working-directory: dist/release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ needs.version.outputs.sha }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          # 在发布目录内按固定顺序计算摘要，清单中只记录文件名。
+          assets=(
+            Vibe-Light-macOS-arm64.zip
+            Vibe-Light-Windows-x64-Setup.exe
+            Vibe-Light-Windows-x64-portable.zip
+            Vibe-Light-Linux-x64.AppImage
+            Vibe-Light-Linux-x64.deb
+            vibe-agent-darwin-arm64
+            vibe-agent-windows-amd64.exe
+            vibe-agent-linux-amd64
+          )
+          for file in "${assets[@]}"; do
+            if [[ ! -f "$file" || ! -s "$file" ]]; then
+              printf '发布文件缺失或为空：%s\n' "$file" >&2
+              exit 1
+            fi
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          assets+=(SHA256SUMS.txt)
+
+          notes="$RUNNER_TEMP/release-notes.md"
+          printf '构建版本 `%s`，提交 [`%s`](%s/%s/commit/%s)。\n\n' \
+            "$VERSION" "$SHA" "$GITHUB_SERVER_URL" "$GH_REPO" "$SHA" > "$notes"
+          cat >> "$notes" <<'NOTES'
+          ### 桌面版
+
+          桌面版已内置引擎。请按系统选择一个附件，下载同一版本的 `SHA256SUMS.txt`，校验通过后再安装。
+
+          - macOS（Apple 芯片）下载 `Vibe-Light-macOS-arm64.zip`，解压后将 `Vibe Light.app` 拖入「应用程序」。
+          - Windows x64 安装版运行 `Vibe-Light-Windows-x64-Setup.exe`。便携版请完整解压 `Vibe-Light-Windows-x64-portable.zip`，再运行 `Vibe Light.exe`。
+          - Linux x64 下载 `Vibe-Light-Linux-x64.AppImage`，执行 `chmod +x Vibe-Light-Linux-x64.AppImage` 后运行。Debian / Ubuntu 也可执行 `sudo apt install ./Vibe-Light-Linux-x64.deb` 安装下载的 deb 包。
+
+          ### macOS 首次打开
+
+          从浏览器首次下载后，如果 Gatekeeper 提示“已损坏”，请先确认来源可信且校验通过，再在终端执行以下命令解除隔离，重新打开应用。
+
+          ```bash
+          xattr -cr /Applications/Vibe\ Light.app
+          ```
+
+          首次放行后，建议直接在应用内更新。macOS 应用所在目录可写时，点击「安装并重启」会自动解除新版隔离并完成 ad-hoc 重签，通常不会再出现“已损坏”提示。
+
+          ### 应用内在线更新
+
+          在「在线更新与下载源」点击「检查更新」，发现新版后点击「立即更新」，等待 SHA256 校验通过，再按提示安装。如需获取预览版，请开启「接收预览版更新 (main)」。
+
+          GitHub 下载较慢时，可选择「使用镜像加速」，填入可信镜像地址（如 `https://gh-proxy.com/`）并保存。镜像下载或校验失败时会自动回退到 GitHub 直连。
+
+          ### 独立命令行引擎
+
+          无界面设备可单独下载 macOS ARM64 的 `vibe-agent-darwin-arm64`、Windows x64 的 `vibe-agent-windows-amd64.exe` 或 Linux x64 的 `vibe-agent-linux-amd64`。macOS 和 Linux 需先赋予执行权限。运行所下载文件的 `version` 子命令可核对构建版本。
+
+          ### SHA256 校验
+
+          只下载一个文件时，用实际文件名替换 `文件名`，将结果与清单中对应行的第一列比对。
+
+          - macOS 执行 `shasum -a 256 文件名`。
+          - Linux 执行 `sha256sum 文件名`。
+          - Windows PowerShell 执行 `Get-FileHash -Algorithm SHA256 文件名`。
+
+          如果已下载全部八个文件和校验清单，在同一目录运行 `sha256sum -c SHA256SUMS.txt` 或 `shasum -a 256 -c SHA256SUMS.txt` 即可一次校验全部文件。
+          NOTES
+
+          # 只覆盖本次构建的九个附件，保留已有发布中的其他附件。
+          options=(--title "Vibe Light $VERSION" --notes-file "$notes")
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release edit "$VERSION" "${options[@]}" --prerelease="$PRERELEASE"
+            gh release upload "$VERSION" "${assets[@]}" --clobber
+          else
+            if [[ "$PRERELEASE" == true ]]; then
+              options+=(--prerelease)
+            fi
+            gh release create "$VERSION" --target "$SHA" "${options[@]}" "${assets[@]}"
+          fi

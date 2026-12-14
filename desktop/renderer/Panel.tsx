@@ -2,6 +2,7 @@ import { sortAgents, trayKey } from '../shared/helpers.ts'
 import type { DesktopSnapshot, Harness, HookInspection } from '../shared/types.ts'
 import { Icon, IconButton, Switch } from './ui.tsx'
 import type { IconName, RunAction } from './ui.tsx'
+import { UpdateBanner } from './Update.tsx'
 
 const harnessNames: Record<string, string> = { codex: 'Codex', antigravity: 'Antigravity', dsh: 'DeepSeek', zcode: 'ZCode' }
 const lightNames = { yellow: '黄灯', red: '红灯', green: '绿灯', gray: '灰灯' }
@@ -41,8 +42,9 @@ export function Panel({ state, run, settings, openLogs, openZcode }: {
       </div><div className="header-actions">
         <IconButton icon={prefs.paused ? 'play' : 'pause'} label={prefs.paused ? '恢复上报' : '暂停上报'} disabled={busy}
           onClick={() => void run(() => window.vibeDesktop.setPaused(!prefs.paused))} />
-        <IconButton icon="settings" label="连接设置" onClick={settings} />
+        <IconButton icon="settings" label="连接与更新设置" onClick={settings} />
       </div></header>
+      <UpdateBanner state={state} run={run} />
       {(state.error || (!prefs.paused && state.statusError)) && <div className="error-box" role="alert">{state.error || state.statusError}</div>}
 
       <section className="live-section"><div className="section-heading"><h2>实时状态</h2><span className="count">{total} 活跃</span></div>

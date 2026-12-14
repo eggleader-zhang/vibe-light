@@ -90,7 +90,35 @@ export interface HooksResult {
 }
 export interface HookOptions { enableCodexFeature?: boolean; zcodeConfigPath?: string }
 
-export interface Preferences {
+export interface UpdateSettingsInput {
+  updateSource: 'github' | 'mirror'
+  updateMirrorUrl: string
+  includePrerelease: boolean
+}
+export type UpdatePhase = 'idle' | 'checking' | 'available' | 'up-to-date' | 'downloading' |
+  'verifying' | 'ready' | 'installing' | 'error'
+export interface UpdateState {
+  currentTag: string
+  repo: string
+  phase: UpdatePhase
+  latestTag: string
+  latestName: string
+  publishedAt: string
+  releaseNotes: string
+  releaseUrl: string
+  assetName: string
+  assetSize: number
+  downloadedBytes: number
+  totalBytes: number
+  speedBytesPerSec: number
+  usedMirror: boolean
+  downloadedPath: string
+  installAction: 'auto' | 'manual'
+  manualHint: string
+  error: string
+  checkedAt: number
+}
+export interface Preferences extends UpdateSettingsInput {
   zcodeConfigPath: string
   zcodeCheckedEvents: string[]
   paused: boolean
@@ -114,6 +142,7 @@ export interface DesktopSnapshot {
   version: string
   hostname: string
   prefs: Preferences
+  update: UpdateState
   inspection: Inspection | null
   status: StatusSnapshot | null
   error: string
@@ -135,6 +164,13 @@ export interface DesktopAPI {
   useZcodeFile(path: string): Promise<void>
   setZcodeEvent(event: string, checked: boolean): Promise<void>
   copyCommand(event: string): Promise<void>
+  checkUpdate(): Promise<void>
+  downloadUpdate(): Promise<void>
+  installUpdate(): Promise<void>
+  saveUpdateSettings(input: UpdateSettingsInput): Promise<void>
+  openReleasePage(): Promise<void>
+  revealUpdateFile(): Promise<void>
+  copyUpdateCommand(): Promise<void>
   logs(): Promise<LogEntry[]>
   clearLogs(): Promise<void>
   copyLogs(): Promise<void>

@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, shell } from 'electron'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Controller, errorText } from './controller.ts'
@@ -41,6 +42,13 @@ function bindActions(win: BrowserWindow, runtime: Controller, url: string) {
     useZcodeFile: file => runtime.useZcodeFile(file),
     setZcodeEvent: (event, checked) => runtime.setZcodeEvent(event, toggleValue(checked)),
     copyCommand: async event => { clipboard.writeText(runtime.command(event)) },
+    checkUpdate: () => runtime.checkUpdate(),
+    downloadUpdate: () => runtime.downloadUpdate(),
+    installUpdate: () => runtime.installUpdate(),
+    saveUpdateSettings: input => runtime.saveUpdateSettings(input),
+    openReleasePage: () => runtime.openReleasePage(),
+    revealUpdateFile: () => runtime.revealUpdateFile(),
+    copyUpdateCommand: async () => { clipboard.writeText(await runtime.updater.updateCommand()) },
     logs: async () => runtime.logs.list(),
     copyLogs: async () => { clipboard.writeText(runtime.logs.format()) },
     clearLogs: async () => { runtime.logs.clear() },
@@ -69,8 +77,13 @@ async function start() {
   nativeTheme.themeSource = 'dark'
   const appPath = app.getAppPath()
   const iconDir = join(appPath, 'resources', 'icons')
+  // 运行时读取打包后的元数据，避免构建时把默认仓库和标签内联进主进程。
+  const { vibeUpdateRepo, vibeReleaseTag } = JSON.parse(readFileSync(join(appPath, 'package.json'), 'utf8'))
   const runtime = new Controller({ appPath, resourcesPath: process.resourcesPath, packaged: app.isPackaged,
-    userData: app.getPath('userData'), version: app.getVersion() }, { read: getAutostart, write: setAutostart })
+    userData: app.getPath('userData'), version: app.getVersion(), vibeUpdateRepo, vibeReleaseTag },
+  { read: getAutostart, write: setAutostart }, {
+    openExternal: url => shell.openExternal(url), reveal: path => shell.showItemInFolder(path), quit: () => setImmediate(quit),
+  })
   controller = runtime
   const win = new BrowserWindow({ width: 410, height: 640, show: false, frame: false, resizable: false,
     maximizable: false, fullscreenable: false, skipTaskbar: true, backgroundColor: '#17191b',

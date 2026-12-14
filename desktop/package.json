@@ -5,7 +5,9 @@
   "private": true,
   "description": "在系统托盘查看本机智能体状态，管理连接与事件上报。",
   "author": "Vibe Light",
-  "homepage": "https://eggleader.site",
+  "homepage": "https://github.com/eggleader-zhang/vibe-light",
+  "vibeUpdateRepo": "eggleader-zhang/vibe-light",
+  "vibeReleaseTag": "",
   "type": "module",
   "main": "dist/electron/main.cjs",
   "scripts": {
