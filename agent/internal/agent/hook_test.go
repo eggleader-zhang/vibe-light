@@ -83,6 +83,9 @@ func TestHookTitleAliases(t *testing.T) {
 		{`"prompt":{},"user_prompt":null,"userPrompt":"- 输入"`, "", "输入"},
 		{`"prompt":"#\n > - ","user_prompt":"## 输入\u2028下一行"`, "", "输入"},
 		{`"prompt":"#\n > - \n * ","transcript_path":123,"transcriptPath":{}`, "", ""},
+		{`"lastUserInput":"## 修复 AGY 标题\n补充说明"`, "", "修复 AGY 标题"},
+		{`"last_user_input":"<USER_REQUEST>\n# 首行提问\n第二行\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n忽略\n</ADDITIONAL_METADATA>"`, "", "首行提问"},
+		{`"lastUserInput":"<USER_REQUEST>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n不应作为标题\n</ADDITIONAL_METADATA>"`, "", ""},
 	} {
 		input := strings.NewReader(`{"session_id":"s",` + test.fields + `}`)
 		got := readHook(HookOptions{Harness: Codex, Event: userPromptSubmit}, input)
@@ -121,6 +124,9 @@ func TestHookTranscriptTitle(t *testing.T) {
 		{"继承用户类型", `{"type":"user","payload":{"message":{"content":"- 交叉嵌套"}}}`, "", "交叉嵌套"},
 		{"嵌套内容块", `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"排查问题"}]}}`, "", "排查问题"},
 		{"嵌套用户消息", `{"payload":{"type":"user_message","message":"# 提问"}}`, "", "提问"},
+		{"Antigravity 用户请求标签", `{"step_index":0,"source":"SYSTEM","type":"USER_INPUT","content":"系统注入忽略"}` + "\n" +
+			`{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n忽略时间\n</ADDITIONAL_METADATA>"}` + "\n" +
+			`{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\n排查 AGY 标题显示问题 sk-test-key\n第二行\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n时间\n</ADDITIONAL_METADATA>"}`, "", "排查 AGY 标题显示问题 [已脱敏]"},
 		{"首条有效消息", `无效行
 {"role":"assistant","content":"助手回复","title":"忽略"}
 {"type":"user","content":" > - "}
@@ -166,6 +172,41 @@ func TestHookTranscriptPriority(t *testing.T) {
 			t.Errorf("标题优先级有误，得到 %q 和 %q", got.Title, got.FallbackTitle)
 		}
 	}
+	t.Run("Antigravity 优先从会话记录提取首轮主题并用 lastUserInput 兜底", func(t *testing.T) {
+		transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
+		content := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\n第一轮排查主题\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n忽略\n</ADDITIONAL_METADATA>"}`
+		if err := os.WriteFile(transcript, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		withTranscript, err := json.Marshal(map[string]any{
+			"conversationId": "agy-1",
+			"hookEventName":  postToolUse,
+			"workspacePaths": []string{"/workspace/esp32-s3-touch-amoled-2.16"},
+			"transcriptPath": transcript,
+			"lastUserInput":  "继续",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := readHook(HookOptions{Harness: Antigravity, Event: postToolUse}, bytes.NewReader(withTranscript))
+		if got.SessionID != "agy-1" || got.Project != "esp32-s3-touch-amoled-2.16" || got.Title != "" || got.FallbackTitle != "第一轮排查主题" {
+			t.Fatalf("有会话记录时未保留首轮主题：%+v", got)
+		}
+		withoutTranscript, err := json.Marshal(map[string]any{
+			"conversationId": "agy-2",
+			"hookEventName":  preInvocation,
+			"workspacePaths": []string{"/workspace/esp32-s3-touch-amoled-2.16"},
+			"transcriptPath": filepath.Join(t.TempDir(), "missing.jsonl"),
+			"lastUserInput":  "直接提问的标题",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = readHook(HookOptions{Harness: Antigravity, Event: preInvocation}, bytes.NewReader(withoutTranscript))
+		if got.SessionID != "agy-2" || got.Title != "" || got.FallbackTitle != "直接提问的标题" {
+			t.Fatalf("缺少会话记录时未回退到 lastUserInput：%+v", got)
+		}
+	})
 }
 
 func TestHookUnavailableTranscript(t *testing.T) {

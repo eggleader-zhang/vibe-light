@@ -94,6 +94,8 @@ type hookPayload struct {
 	Prompt              json.RawMessage `json:"prompt"`
 	UserPrompt          json.RawMessage `json:"user_prompt"`
 	CamelUserPrompt     json.RawMessage `json:"userPrompt"`
+	LastUserInput       json.RawMessage `json:"last_user_input"`
+	CamelLastUserInput  json.RawMessage `json:"lastUserInput"`
 	TranscriptPath      json.RawMessage `json:"transcript_path"`
 	CamelTranscriptPath json.RawMessage `json:"transcriptPath"`
 	Detail              string          `json:"detail"`
@@ -234,6 +236,15 @@ func readHook(options HookOptions, input io.Reader) Event {
 			event.Title, event.FallbackTitle = readTranscriptTitle(path)
 		}
 	}
+	if event.Title == "" && event.FallbackTitle == "" {
+		// lastUserInput 通常代表最近一次提问，优先从会话记录取首轮主题后再用它兜底。
+		for _, prompt := range []json.RawMessage{payload.LastUserInput, payload.CamelLastUserInput} {
+			event.FallbackTitle = extractSummaryTitle(firstHookString(prompt))
+			if event.FallbackTitle != "" {
+				break
+			}
+		}
+	}
 	event.Detail = payload.Detail
 	event.FullyIdle = payload.FullyIdle
 	event.ToolName = firstText(payload.ToolName, payload.CamelToolName, payload.ToolCall.Name)
@@ -254,8 +265,26 @@ func firstHookString(values ...json.RawMessage) string {
 	return ""
 }
 
+// unwrapUserRequest 提取 Antigravity 等宿主用 <USER_REQUEST> 包裹的正文，避免把标签或元数据当成标题。
+func unwrapUserRequest(raw string) string {
+	trimmed := strings.TrimSpace(strings.TrimPrefix(raw, "\uFEFF"))
+	const openTag, closeTag = "<USER_REQUEST>", "</USER_REQUEST>"
+	if !strings.HasPrefix(trimmed, openTag) {
+		return raw
+	}
+	body := trimmed[len(openTag):]
+	if before, _, ok := strings.Cut(body, closeTag); ok {
+		return before
+	}
+	if before, _, ok := strings.Cut(body, "<ADDITIONAL_METADATA>"); ok {
+		return before
+	}
+	return body
+}
+
 // extractSummaryTitle 跳过空行和只有 Markdown 标记的行，保留首行正文。
 func extractSummaryTitle(raw string) string {
+	raw = unwrapUserRequest(raw)
 	lines := strings.FieldsFuncSeq(raw, func(r rune) bool {
 		return r == '\r' || r == '\n' || r == '\u2028' || r == '\u2029'
 	})
@@ -273,6 +302,7 @@ func extractSummaryTitle(raw string) string {
 
 type transcriptRecord struct {
 	Type              string          `json:"type"`
+	Source            string          `json:"source"`
 	Role              string          `json:"role"`
 	Title             json.RawMessage `json:"title"`
 	SessionTitle      json.RawMessage `json:"session_title"`
@@ -298,6 +328,9 @@ func (r transcriptRecord) title() string {
 func (r transcriptRecord) isUser(parentUser bool) bool {
 	if r.Role != "" {
 		return r.Role == "user"
+	}
+	if r.Type == "USER_INPUT" {
+		return r.Source == "" || r.Source == "USER_EXPLICIT"
 	}
 	return parentUser || r.Type == "user" || r.Type == "user_message"
 }
