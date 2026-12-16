@@ -22,7 +22,7 @@ function fixture(t: TestContext) {
       codex: { detected: true, hooksInstalled: false, pathMismatch: false, featureHooksEnabled: false, hooksPath: '', configPath: '' },
       antigravity: { detected: true, hooksInstalled: false, pathMismatch: false, hooksPath: '' },
       dsh: { detected: false, enabled: true, sessionsDir: '' },
-      zcode: { hooksInstalled: false, pathMismatch: false, configPath: '', commands: [] },
+      claude: { detected: true, hooksInstalled: false, pathMismatch: false, hooksPath: join(userData, 'settings.json') },
     },
   }
   const status: StatusSnapshot = {
@@ -31,7 +31,7 @@ function fixture(t: TestContext) {
     connected: true, lastLatencyMs: 8, lastError: '', relayUrl: info.relayUrl,
   }
   const probe: ConnectionResult = { ok: true, normalizedRelayUrl: info.relayUrl, endpoint: '', statusCode: 200, latencyMs: 8, error: '' }
-  const input: SetupInput = { relayUrl: info.relayUrl + '/API/v1/', token: '', deviceId: '', deviceName: '工作机', dshSessionsDir: '', zcodeConfigPath: '' }
+  const input: SetupInput = { relayUrl: info.relayUrl + '/API/v1/', token: '', deviceId: '', deviceName: '工作机', dshSessionsDir: '' }
   runtime.state.inspection = info
   const probes: ConfigPayload[] = [], saves: ConfigPayload[] = []
   t.mock.method(runtime.agent, 'testConnection', async (payload: ConfigPayload) => { order.push('探测'); probes.push(payload); return probe })
@@ -57,8 +57,10 @@ test('连接、保存、按检测结果适配、启动、自启依次执行，�
   await runtime.configure(input)
   assert.deepEqual(probes, [{ relayUrl: 'https://relay.test', deviceId: 'studio', deviceName: '工作机' }])
   assert.deepEqual(saves, [{ ...probes[0], dshSessionsDir: '' }])
-  assert.deepEqual(order, ['探测', '保存', '检测', 'codex', 'antigravity', '检测', '启动', '就绪', '自启', '检测'])
-  assert.deepEqual(installs, [['codex', { enableCodexFeature: true }], ['antigravity', { enableCodexFeature: false }]])
+  assert.deepEqual(order, ['探测', '保存', '检测', 'codex', 'antigravity', 'claude', '检测', '启动', '就绪', '自启', '检测'])
+  assert.deepEqual(installs, [['codex', { enableCodexFeature: true }], ['antigravity', { enableCodexFeature: false }],
+    ['claude', { enableCodexFeature: false }]])
+  assert.match(runtime.logs.format(), /已适配 Claude Code/)
   assert.deepEqual([...steps], [0, 1, 2])
   assert.equal(runtime.state.prefs.onboardingCompleted, true)
   assert.equal(runtime.state.progress?.phase, 'complete')
@@ -76,8 +78,22 @@ test('鉴权失败即停止，后续重试跳过未检测到的智能体', async
   assert.equal(runtime.state.progress?.phase, 'failed')
   probe.ok = true
   info.harnesses.codex.detected = false
+  info.harnesses.claude.detected = false
   await runtime.configure(input)
   assert.deepEqual(installs.map(([name]) => name), ['antigravity'])
+})
+
+test('Claude Code 开关直接管理托管 Hook，每次操作后重新检测', async t => {
+  const { runtime, order, installs, saves } = fixture(t)
+  t.mock.method(runtime.agent, 'uninstallHarness', async (name: string) => {
+    order.push('卸载 ' + name)
+    return { ok: true, results: [] }
+  })
+  await runtime.setHarness('claude', true)
+  await runtime.setHarness('claude', false)
+  assert.deepEqual(order, ['claude', '检测', '卸载 claude', '检测'])
+  assert.deepEqual(installs, [['claude', { enableCodexFeature: false }]])
+  assert.deepEqual(saves, [])
 })
 
 test('DeepSeek 开关仅合并会话目录，暂停期间不启动代理', async t => {

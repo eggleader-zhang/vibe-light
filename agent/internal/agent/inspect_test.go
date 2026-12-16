@@ -19,6 +19,7 @@ func TestInspectDaemon(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("VIBE_RELAY_URL", "http://localhost:8080/api/v1")
 	socket := filepath.Join(home, "s")
 	t.Setenv("VIBE_SOCKET_PATH", socket)
@@ -88,7 +89,7 @@ func TestHookBinaryMatches(t *testing.T) {
 	path := filepath.Join(dir, "O'Neill 的程序")
 	old := filepath.Join(dir, "old")
 	for _, goos := range []string{"windows", "darwin", "linux"} {
-		for _, harness := range []string{Codex, Antigravity, ZCode} {
+		for _, harness := range []string{Codex, Antigravity, Claude} {
 			command, err := buildHookCommandForOS(goos, path, old, harness, preToolUse)
 			if err != nil || !hookBinaryMatches(command, path) || hookBinaryMatches(command, old) {
 				t.Errorf("%s 的 %s Hook 可执行路径识别错误", goos, harness)
@@ -111,12 +112,12 @@ func TestWindowsHookMigration(t *testing.T) {
 		bare   = `C:\Users\张三\vibe-agent.exe`
 		spaced = `C:\Users\John Doe\vibe-agent.exe`
 	)
-	for _, harness := range []string{Codex, Antigravity, ZCode} {
+	for _, harness := range []string{Codex, Antigravity, Claude} {
 		t.Run(harness, func(t *testing.T) {
 			dir := t.TempDir()
 			options := InstallOptions{
-				Codex: harness == Codex, Antigravity: harness == Antigravity, ZCode: harness == ZCode,
-				CodexDir: dir, GeminiDir: dir, ZCodeConfig: filepath.Join(dir, "hooks.json"),
+				Codex: harness == Codex, Antigravity: harness == Antigravity, Claude: harness == Claude,
+				CodexDir: dir, GeminiDir: dir, ClaudeDir: dir,
 			}
 			target := options.targets()[0]
 			key := "hooks"
@@ -189,7 +190,7 @@ func TestWindowsHookMigration(t *testing.T) {
 }
 
 func TestUninstallMixedGroup(t *testing.T) {
-	for _, harness := range []string{Codex, Antigravity, ZCode} {
+	for _, harness := range []string{Codex, Antigravity, Claude} {
 		t.Run(harness, func(t *testing.T) {
 			command, err := buildHookCommandForOS("linux", "/opt/old", "", harness, preToolUse)
 			if err != nil {
@@ -200,7 +201,11 @@ func TestUninstallMixedGroup(t *testing.T) {
 				group = "vibe-coding-light"
 			}
 			dir := t.TempDir()
-			path := filepath.Join(dir, "hooks.json")
+			options := InstallOptions{
+				Codex: harness == Codex, Antigravity: harness == Antigravity, Claude: harness == Claude,
+				CodexDir: dir, GeminiDir: dir, ClaudeDir: dir,
+			}
+			path := options.targets()[0].path
 			writeTestFile(t, path, `{"extra":true,"`+group+`":{"PreToolUse":[
 				{"matcher":"Bash","extra":9007199254740993,"hooks":[
 					{"command":"`+command+`"},{"command":"user-action","extra":123},
@@ -208,10 +213,6 @@ func TestUninstallMixedGroup(t *testing.T) {
 				]},
 				{"matcher":"other","hooks":[{"command":"`+command+`"}]}
 			]}}`)
-			options := InstallOptions{
-				Codex: harness == Codex, Antigravity: harness == Antigravity, ZCode: harness == ZCode,
-				CodexDir: dir, GeminiDir: dir, ZCodeConfig: path,
-			}
 			if err := Uninstall(options, io.Discard); err != nil {
 				t.Fatal(err)
 			}

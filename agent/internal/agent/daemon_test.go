@@ -175,17 +175,28 @@ func TestDaemonRelay(t *testing.T) {
 	hook(Antigravity, sessionEnd, `{"conversationId":"same"}`, "{}\n")
 	hook(Codex, sessionEnd, `{"session_id":"same"}`, "")
 	remote(model.Counts{})
-	hook(ZCode, "", `{"event":"SessionStart","workspace":"C:\\Work\\桌面项目\\"}`, "")
+	hook(Claude, "", `{"session_id":"cli","hook_event_name":"SessionStart","cwd":"C:\\Work\\桌面项目\\"}`, "")
 	local(model.Counts{Idle: 1})
-	hook(ZCode, permissionRequest, `{"workspacePath":"c:/work/桌面项目"}`, "")
-	hook(ZCode, postToolUseFailure, `{"cwd":"C:\\Work\\桌面项目","toolCall":{"name":"Bash"}}`, "")
-	if snapshot := remote(model.Counts{Running: 1}); len(snapshot.Agents) != 1 || snapshot.Agents[0].Harness != ZCode ||
-		snapshot.Agents[0].Project != "桌面项目" || snapshot.Agents[0].Detail != "工具 Bash 执行失败" {
-		t.Fatalf("ZCode 回退会话上报有误，得到 %+v", snapshot)
+	hook(Claude, preToolUse, `{"session_id":"cli","tool_name":"AskUserQuestion"}`, "")
+	if snapshot := remote(model.Counts{Waiting: 1}); snapshot.Agents[0].Detail != "等待用户回答" {
+		t.Fatalf("Claude Code 提问上报有误，得到 %+v", snapshot)
 	}
-	hook(ZCode, "", `{"hookEventName":"Stop","workspacePaths":["C:/Work/桌面项目/"]}`, "")
+	hook(Claude, postToolUse, `{"session_id":"cli"}`, "")
+	remote(model.Counts{Running: 1})
+	hook(Claude, notification, `{"session_id":"cli","notification_type":"elicitation_dialog","message":"确认 sk-test-key"}`, "")
+	if snapshot := remote(model.Counts{Waiting: 1}); snapshot.Agents[0].Detail != "确认 [已脱敏]" {
+		t.Fatalf("Claude Code 交互通知未脱敏，得到 %+v", snapshot)
+	}
+	hook(Claude, permissionRequest, `{"session_id":"cli"}`, "")
+	hook(Claude, postToolUseFailure, `{"session_id":"cli","tool_name":"Bash"}`, "")
+	if snapshot := remote(model.Counts{Running: 1}); len(snapshot.Agents) != 1 || snapshot.Agents[0].Harness != Claude ||
+		snapshot.Agents[0].Project != "桌面项目" || snapshot.Agents[0].Detail != "工具 Bash 执行失败" {
+		t.Fatalf("Claude Code 工具失败上报有误，得到 %+v", snapshot)
+	}
+	hook(Claude, stop, `{"session_id":"cli"}`, "")
+	hook(Claude, notification, `{"session_id":"cli","notification_type":"idle_prompt"}`, "")
 	local(model.Counts{Idle: 1})
-	hook(ZCode, sessionEnd, `{"cwd":"C:/Work/桌面项目"}`, "")
+	hook(Claude, sessionEnd, `{"session_id":"cli"}`, "")
 	remote(model.Counts{})
 	for i := 0; i < 14; i++ {
 		hook(Codex, sessionStart, fmt.Sprintf(`{"session_id":"idle-%02d","cwd":"/workspace/更多会话"}`, i), "")

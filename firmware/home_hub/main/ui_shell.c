@@ -2505,6 +2505,9 @@ static const char *vibe_harness(const char *harness)
     if (strcasecmp(harness, "antigravity") == 0 || strcasecmp(harness, "agy") == 0) {
         return "AGY";
     }
+    if (strcasecmp(harness, "claude") == 0 || strcasecmp(harness, "claude-code") == 0) {
+        return "CLAUDE";
+    }
     return harness[0] != '\0' ? harness : "AGENT";
 }
 

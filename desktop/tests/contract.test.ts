@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { ConfigSummary, ConnectionResult, HooksResult, Inspection } from '../shared/types.ts'
@@ -13,9 +13,13 @@ test('实际 Go 代理的配置合并、检测、安装、路径漂移及卸载�
   const root = mkdtempSync(join(work, 'go-contract-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const config = join(root, 'agent.json')
-  const dirs = ['--codex-dir', join(root, 'codex'), '--gemini-dir', join(root, 'gemini'), '--zcode-config', join(root, 'zcode.json')]
+  const claude = join(root, 'claude')
+  const settings = join(claude, 'settings.json')
+  const dirs = ['--codex-dir', join(root, 'codex'), '--gemini-dir', join(root, 'gemini'), '--claude-dir', claude]
   const env = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith('VIBE_')) delete env[key]
+  env.HOME = env.USERPROFILE = root
+  env.CLAUDE_CONFIG_DIR = claude
   env.DSH_HOME = join(root, 'dsh')
   function call<T>(args: string[], input?: object) {
     const result = spawnSync(agent, ['--config', config, ...args], { env, encoding: 'utf8', windowsHide: true, timeout: 5000,
@@ -36,19 +40,44 @@ test('实际 Go 代理的配置合并、检测、安装、路径漂移及卸载�
   assert.equal(probe.ok, false)
   const inspect = (binary = agent) => call<Inspection>(['inspect', '--json', '--binary', binary, ...dirs])
   let snapshot = inspect()
-  const events = snapshot.harnesses.zcode.commands
-  assert.deepEqual(events.map(row => row.event), ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'Stop'])
-  for (const row of events) { assert.ok(row.command.includes(agent)); assert.ok(row.command.includes('--event ' + row.event)) }
+  assert.deepEqual(snapshot.harnesses.claude, { detected: false, hooksInstalled: false, pathMismatch: false, hooksPath: settings })
   assert.equal(snapshot.harnesses.codex.detected, false)
+  const original = { permissions: { allow: ['Read'] }, env: { CUSTOM: '保留' },
+    hooks: { Notification: [{ matcher: 'idle_prompt', hooks: [{ type: 'command', command: 'user-notify' }] }] } }
+  mkdirSync(claude)
+  writeFileSync(settings, JSON.stringify(original))
+  assert.equal(inspect().harnesses.claude.detected, true)
   const result = call<HooksResult>(['install', '--all', '--binary', agent, '--enable-codex-feature', ...dirs, '--json'])
-  assert.deepEqual(result.results.map(row => row.harness), ['codex', 'antigravity'])
-  call<HooksResult>(['install', 'zcode', '--binary', agent, ...dirs, '--json'])
+  assert.deepEqual(result.results.map(row => row.harness), ['codex', 'antigravity', 'claude'])
+  assert.equal(result.results[2].path, settings)
+  const installed = JSON.parse(readFileSync(settings, 'utf8'))
+  assert.deepEqual(installed.hooks.Notification[0], original.hooks.Notification[0])
+  const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse',
+    'PostToolUseFailure', 'Stop', 'SessionEnd', 'Notification']
+  assert.deepEqual(Object.keys(installed.hooks).sort(), events.sort())
+  for (const event of events) {
+    const groups = installed.hooks[event]
+    assert.equal(groups.length, event === 'Notification' ? 2 : 1)
+    const group = groups.at(-1)
+    assert.equal(group.matcher, event === 'Notification' ? 'elicitation_dialog' : undefined)
+    assert.equal(group.hooks.length, 1)
+    const { command } = group.hooks[0]
+    assert.ok(command.includes(agent) && command.includes(' hook --harness claude --event ' + event + ' '))
+    assert.ok(command.includes('--vibe-agent-managed') && command.includes(saved.socketPath))
+  }
   snapshot = inspect()
   assert.equal(snapshot.harnesses.codex.featureHooksEnabled, true)
   assert.equal(snapshot.harnesses.antigravity.hooksInstalled, true)
-  assert.equal(snapshot.harnesses.zcode.hooksInstalled, true)
-  assert.equal(inspect(join(root, 'other agent')).harnesses.codex.pathMismatch, true)
+  assert.deepEqual(snapshot.harnesses.claude, { detected: true, hooksInstalled: true, pathMismatch: false, hooksPath: settings })
+  const installClaude = (binary: string) => call<HooksResult>(['install', 'claude', '--binary', binary, '--json']).results[0]
+  assert.equal(installClaude(agent).changed, false)
+  const moved = join(root, 'other agent')
+  assert.equal(inspect(moved).harnesses.codex.pathMismatch, true)
+  assert.equal(inspect(moved).harnesses.claude.pathMismatch, true)
+  assert.equal(installClaude(moved).changed, true)
+  assert.equal(inspect(moved).harnesses.claude.pathMismatch, false)
   call<HooksResult>(['uninstall', '--all', ...dirs, '--json'])
-  assert.equal(inspect().harnesses.zcode.hooksInstalled, false)
+  assert.equal(inspect().harnesses.claude.hooksInstalled, false)
+  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), original)
   assert.equal(JSON.parse(readFileSync(config, 'utf8')).token, secret)
 })

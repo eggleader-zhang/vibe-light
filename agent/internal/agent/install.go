@@ -21,15 +21,15 @@ const (
 )
 
 var (
-	codexHookEvents = []string{sessionStart, preToolUse, postToolUse, permissionRequest, userPromptSubmit, stop, sessionEnd}
-	zcodeHookEvents = []string{sessionStart, userPromptSubmit, preToolUse, permissionRequest, postToolUse, postToolUseFailure, stop}
+	codexHookEvents  = []string{sessionStart, preToolUse, postToolUse, permissionRequest, userPromptSubmit, stop, sessionEnd}
+	claudeHookEvents = []string{sessionStart, userPromptSubmit, preToolUse, permissionRequest, postToolUse, postToolUseFailure, stop, sessionEnd, notification}
 
 	// 裸路径只允许普通文件名字符，生成与识别共用同一份规则。
 	windowsSafePath    = regexp.MustCompile(`^` + windowsBarePath + `$`)
 	windowsManagedHook = regexp.MustCompile(`^(?:` + windowsBarePath + `|(?:` + regexp.QuoteMeta(windowsCmdPrefix) + `)?` + windowsQuotedPath + `)` +
-		` hook --harness (codex|antigravity|zcode) --event ([A-Za-z]+)` + managedHookSuffix(windowsSocketPath))
+		` hook --harness (codex|antigravity|claude) --event ([A-Za-z]+)` + managedHookSuffix(windowsSocketPath))
 	posixCodexHook    = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness codex --event ([A-Za-z]+)(?: --socket ` + posixQuotedPath + `)?` + codexMarker + `$`)
-	posixZCodeHook    = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness zcode --event ([A-Za-z]+)` + managedHookSuffix(posixQuotedPath))
+	posixClaudeHook   = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness claude --event ([A-Za-z]+)` + managedHookSuffix(posixQuotedPath))
 	legacyAntigravity = regexp.MustCompile(`^` + posixQuotedPath + ` hook --harness antigravity --event ([A-Za-z]+)(?: --socket ` + posixQuotedPath + `)?$`)
 	legacyCodexHook   = regexp.MustCompile(`^(?:vibe-agent|[^\s'";&|<>()$\x60]+/vibe-agent|'(?:[^']*/)?vibe-agent'|"(?:[^"$\x60]*/)?vibe-agent")` +
 		`[ \t]+hook[ \t]+--harness[ \t]+codex(?:[ \t]+--event[ \t]+([A-Za-z]+))?(?:[ \t]+--socket[ \t]+` + posixQuotedPath + `)?$`)
@@ -40,10 +40,10 @@ type InstallOptions struct {
 	JSON               bool
 	Codex              bool
 	Antigravity        bool
-	ZCode              bool
+	Claude             bool
 	CodexDir           string
 	GeminiDir          string
-	ZCodeConfig        string
+	ClaudeDir          string
 	Binary             string
 	SocketPath         string
 	ConfigPath         string
@@ -82,7 +82,7 @@ func buildHookCommandForOS(goos, binary, socket, harness, event string) (string,
 		// 所有 Windows 宿主共用这一入口，默认端点无需作为第二个路径传入。
 		return windowsHookCommand(binary, omitDefaultHookSocket(goos, socket), args)
 	}
-	if harness == ZCode {
+	if harness == Claude {
 		args += managedHookFlag
 	}
 	command := shellQuote(binary) + args
@@ -152,8 +152,8 @@ func isManagedHookCommand(command, harness, event string) bool {
 	case Antigravity:
 		match := legacyAntigravity.FindStringSubmatch(command)
 		return match != nil && match[1] == event
-	case ZCode:
-		match := posixZCodeHook.FindStringSubmatch(command)
+	case Claude:
+		match := posixClaudeHook.FindStringSubmatch(command)
 		return match != nil && match[1] == event
 	}
 	return false
@@ -163,8 +163,8 @@ func mergeCodex(root map[string]json.RawMessage, goos, binary, socket string) er
 	return mergeHookGroups(root, goos, binary, socket, Codex, codexHookEvents)
 }
 
-func mergeZCode(root map[string]json.RawMessage, goos, binary, socket string) error {
-	return mergeHookGroups(root, goos, binary, socket, ZCode, zcodeHookEvents)
+func mergeClaude(root map[string]json.RawMessage, goos, binary, socket string) error {
+	return mergeHookGroups(root, goos, binary, socket, Claude, claudeHookEvents)
 }
 
 func mergeHookGroups(root map[string]json.RawMessage, goos, binary, socket, harness string, names []string) error {
@@ -183,7 +183,12 @@ func mergeHookGroups(root map[string]json.RawMessage, goos, binary, socket, harn
 		if err != nil {
 			return err
 		}
-		encoded, err := appendMatchedHook(groups, "", hook)
+		matcher := ""
+		if harness == Claude && name == notification {
+			// 仅订阅交互表单，避免空闲提醒误触黄灯。
+			matcher = elicitationDialog
+		}
+		encoded, err := appendMatchedHook(groups, matcher, hook)
 		if err != nil {
 			return err
 		}

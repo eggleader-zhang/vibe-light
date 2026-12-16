@@ -406,7 +406,7 @@ func (s *dshSession) apply(event dshEvent, fallbackID string, mtime time.Time) (
 	case "session":
 		s.agent.Harness = DSH
 		s.agent.SessionID = id
-		project, _ := zcodeLocation(event.CWD)
+		project, _ := normalizeLocation(event.CWD)
 		s.agent.Project = firstText(redact(project, model.MaxProject), s.agent.Project)
 		if s.agent.State == "" {
 			s.agent.State = model.StateIdle

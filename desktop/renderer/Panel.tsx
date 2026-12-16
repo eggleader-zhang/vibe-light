@@ -4,7 +4,7 @@ import { Icon, IconButton, Switch } from './ui.tsx'
 import type { IconName, RunAction } from './ui.tsx'
 import { UpdateBanner } from './Update.tsx'
 
-const harnessNames: Record<string, string> = { codex: 'Codex', antigravity: 'Antigravity', dsh: 'DeepSeek', zcode: 'ZCode' }
+const harnessNames: Record<string, string> = { codex: 'Codex', antigravity: 'Antigravity', dsh: 'DeepSeek', claude: 'Claude Code' }
 const lightNames = { yellow: '黄灯', red: '红灯', green: '绿灯', gray: '灰灯' }
 function hookBadge(hook: HookInspection & { detected: boolean }, feature = true) {
   if (hook.pathMismatch) return '路径待刷新'
@@ -12,8 +12,8 @@ function hookBadge(hook: HookInspection & { detected: boolean }, feature = true)
   return hook.detected ? '未适配' : '未检测到'
 }
 
-export function Panel({ state, run, settings, openLogs, openZcode }: {
-  state: DesktopSnapshot; run: RunAction; settings: () => void; openLogs: () => void; openZcode: () => void
+export function Panel({ state, run, settings, openLogs }: {
+  state: DesktopSnapshot; run: RunAction; settings: () => void; openLogs: () => void
 }) {
   const { status, inspection, prefs, busy } = state
   const connected = !prefs.paused && Boolean(status?.connected)
@@ -68,10 +68,8 @@ export function Panel({ state, run, settings, openLogs, openZcode }: {
             hooks.antigravity.hooksInstalled && !hooks.antigravity.pathMismatch, hooks.antigravity.hooksPath)}
           {switchRow('dsh', 'DeepSeek (dsh)', !hooks.dsh.enabled ? '已关闭' : hooks.dsh.detected ? '自动监听中' : '未检测到',
             hooks.dsh.enabled, hooks.dsh.sessionsDir)}
-          <div className="harness-row"><span className="harness-icon zcode"><Icon name="zcode" size={18} /></span>
-            <span className="harness-name">ZCode</span>
-            {hooks.zcode.hooksInstalled && <span className={'badge ' + (hooks.zcode.pathMismatch ? 'warn' : 'good')}>{hooks.zcode.pathMismatch ? '路径待刷新' : '已自动适配'}</span>}
-            <button type="button" className="small-button" onClick={openZcode}>复制 / 配置</button></div>
+          {switchRow('claude', 'Claude Code (CLI)', hookBadge(hooks.claude),
+            hooks.claude.hooksInstalled && !hooks.claude.pathMismatch, hooks.claude.hooksPath)}
         </div>}
       </section>
     </main>

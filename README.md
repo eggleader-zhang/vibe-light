@@ -58,8 +58,8 @@ xattr -cr /Applications/Vibe\ Light.app
 ### 首次连接
 
 1. 准备好 `home_project` 的服务基址和有上报权限的访问令牌。如果已经单独运行 `vibe-agent daemon`，先停止它，再交给桌面端托管。
-2. 在「连接设置」中填写 API 地址、访问令牌和设备名称。地址可包含反向代理路径前缀，例如 `https://hub.example.com/home-hub`。高级设置可指定设备标识、DeepSeek 会话目录和 ZCode 配置文件。
-3. 点击「连接并自动适配」。客户端会发送一次空会话上报来验证连接，保存配置，为检测到的 Codex 和 Antigravity 安装 Hook，启动引擎并尝试开启登录自启。
+2. 在「连接设置」中填写 API 地址、访问令牌和设备名称。地址可包含反向代理路径前缀，例如 `https://hub.example.com/home-hub`。高级设置可指定设备标识和 DeepSeek 会话目录。
+3. 点击「连接并自动适配」。客户端会发送一次空会话上报来验证连接，保存配置，为检测到的 Codex、Antigravity 和 Claude Code（仅 CLI）安装 Hook，启动引擎并尝试开启登录自启。
 4. 在智能体中发起一次任务，点击托盘图标查看项目、会话和上报延迟。面板还可暂停或恢复上报、切换适配、查看日志和管理自启。关闭面板后应用仍驻留托盘，选择「退出」才会结束托管的引擎。
 
 托盘**黄灯**表示等待授权或回答，**红灯**表示运行中，**绿灯**表示空闲，**灰灯**表示暂停或未连接。多个会话并存时，等待输入的会话优先显示。
@@ -79,9 +79,11 @@ xattr -cr /Applications/Vibe\ Light.app
 | Codex（Desktop / CLI） | 托管 `~/.codex/hooks.json`，桌面端可在 `~/.codex/config.toml` 的 `[features]` 段设置 `hooks = true` | 跟踪会话起止、提示提交、工具调用和授权等待，支持安装、卸载与路径修复 |
 | Antigravity | 托管 `~/.gemini/config/hooks.json` 中的 `vibe-coding-light` 分组 | `ask_question` 触发等待回答，`Stop` 时若 `fullyIdle=false` 则仍显示后台任务运行中 |
 | DeepSeek Harness（dsh） | 自动增量读取 `$DSH_HOME/sessions`，默认目录为 `~/.dsh/sessions` | 支持写入本机的 Desktop、CLI 和 Web 会话，识别 `.jsonl` 和 `.jsonl.zstd` 日志。可切换监听或在会话目录填 `off` 关闭 |
-| ZCode（Desktop / CLI） | 点击「复制 / 配置」，将七条命令逐项粘贴到「设置 → Hooks」，或选择兼容的 JSON 文件写入托管 Hook | 跟踪提示、授权、工具成功或失败和停止事件。指定 JSON 文件后可一键卸载托管条目 |
+| Claude Code（仅 CLI） | 检测到配置目录后自动安装 Hook，默认写入 `~/.claude/settings.json`。面板开关可安装或卸载，重新检测可修复路径 | 启动会话和本轮结束时亮绿灯。提交提示、调用普通工具或工具返回结果（含失败）时亮红灯。`AskUserQuestion` 和 MCP 交互表单立即亮黄灯。会话结束后从列表移除 |
 
-Codex 和 ZCode 的 `PermissionRequest` 持续 1.5 秒后才显示等待状态，避免短暂授权引起灯色闪烁。
+Codex 和 Claude Code 的 `PermissionRequest` 持续 1.5 秒后才亮黄灯，避免短暂授权引起灯色闪烁。Claude Code 的托管 `Notification` 只订阅 `elicitation_dialog`，空闲提醒 `idle_prompt` 不会触发黄灯。Hook 不向 Claude Code 输出内容，也不参与权限决策。
+
+如果 Claude Code 使用自定义目录，请让 Vibe Light 启动时也能读取同一个 `CLAUDE_CONFIG_DIR`。引擎只管理 `settings.json` 顶层 `hooks` 中由 `vibe-agent` 托管的条目，保留其他设置和自定义 Hook。
 
 ## 无界面环境使用命令行引擎
 
@@ -101,13 +103,22 @@ Codex 和 ZCode 的 `PermissionRequest` 持续 1.5 秒后才显示等待状态�
 vibe-agent version
 vibe-agent test-connection
 vibe-agent inspect --json
-# --all 安装 Codex 和 Antigravity，DeepSeek 默认监听，ZCode 单独配置。
+# --all 安装 Codex、Antigravity 和 Claude Code CLI 的 Hook，DeepSeek 默认监听。
 vibe-agent install --all --enable-codex-feature
-vibe-agent print-hooks zcode
 vibe-agent daemon
 ```
 
-另开终端运行 `vibe-agent status --json` 查看会话和最近一次上报结果。引擎在状态变化时上报，空闲时每 25 秒发送心跳。需要管理 ZCode CLI 的 JSON 文件时，执行 `vibe-agent install zcode --zcode-config ./zcode-hooks.json`，卸载时将 `install` 换成 `uninstall`。
+另开终端运行 `vibe-agent status --json` 查看会话和最近一次上报结果。引擎在状态变化时上报，空闲时每 25 秒发送心跳。运行 `vibe-agent uninstall --all` 可移除三种智能体的托管 Hook。
+
+如需单独管理 Claude Code CLI，可先预览要写入的 JSON。`inspect`、`install` 和 `uninstall` 按 `--claude-dir`、非空的 `CLAUDE_CONFIG_DIR`、`~/.claude` 的顺序确定配置目录。
+
+```bash
+vibe-agent print-hooks claude
+vibe-agent install claude
+vibe-agent inspect --json
+```
+
+运行 `vibe-agent uninstall claude` 可单独停用 Claude Code 适配。若安装时用 `--claude-dir` 指定了目录，卸载时请传入相同的目录。
 
 ## 本地开发与打包
 

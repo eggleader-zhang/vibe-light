@@ -48,7 +48,7 @@ func TestHookPayload(t *testing.T) {
 }
 
 func TestHookPromptTitle(t *testing.T) {
-	for _, harness := range []string{ZCode, Codex} {
+	for _, harness := range []string{Claude, Codex} {
 		t.Run(harness, func(t *testing.T) {
 			input := strings.NewReader(`{
 				"session_id":"s","hook_event_name":"UserPromptSubmit",
@@ -141,7 +141,7 @@ func TestHookTranscriptTitle(t *testing.T) {
 			if err := os.WriteFile(path, []byte(test.data), 0600); err != nil {
 				t.Fatal(err)
 			}
-			for _, harness := range []string{Codex, ZCode} {
+			for _, harness := range []string{Codex, Claude} {
 				got := readHook(HookOptions{Harness: harness}, bytes.NewReader(input))
 				if got.SessionID != "s" || got.Name != sessionStart || got.Title != test.title || got.FallbackTitle != test.fallback {
 					t.Errorf("%s 从会话记录提取标题有误", harness)
@@ -236,115 +236,94 @@ func TestHookBOMAndWorkingDirectory(t *testing.T) {
 	if got.SessionID != "s" || got.Name != stop || got.Project != "主目录" {
 		t.Fatalf("带 BOM 的输入解析或目录优先级有误：%+v", got)
 	}
-	opts := HookOptions{Harness: ZCode, Event: sessionStart}
-	want := readHook(opts, strings.NewReader(`{"cwd":"C:\\工作区\\项目"}`))
+	opts := HookOptions{Harness: Claude, Event: sessionStart}
 	for _, key := range []string{"working_directory", "workingDirectory", "root", "project_dir", "projectDir"} {
-		got := readHook(opts, strings.NewReader(`{"`+key+`":"C:\\工作区\\项目"}`))
-		if got.Project != "项目" || got.SessionID == "" || got.SessionID != want.SessionID {
+		got := readHook(opts, strings.NewReader(`{"session_id":"s","`+key+`":"C:\\工作区\\项目"}`))
+		if got.Project != "项目" || got.SessionID != "s" {
 			t.Errorf("工作目录别名 %s 解析有误：%+v", key, got)
 		}
 	}
 }
 
-func TestZCodeHookPayload(t *testing.T) {
+func TestClaudeHookPayload(t *testing.T) {
 	for _, payload := range []string{
-		`{"session_id":"z","hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/workspace/红绿灯"}`,
-		`{"sessionId":"z","hookEventName":"PreToolUse","toolName":"Bash","workspace":"/workspace/红绿灯/"}`,
-		`{"conversationId":"z","event":"PreToolUse","toolCall":{"name":"Bash"},"workspace_path":"/workspace/红绿灯/"}`,
-		`{"conversation_id":"z","event":"PreToolUse","toolName":"Bash","workspacePath":"C:\\工作区\\红绿灯\\"}`,
-		`{"thread_id":"z","event":"PreToolUse","toolName":"Bash","workspacePaths":["/workspace/红绿灯","/workspace/第二个"]}`,
-		`{"threadId":"z","event":"PreToolUse","toolName":"Bash","cwd":"/workspace/红绿灯"}`,
-		`{"chat_id":"z","event":"PreToolUse","toolName":"Bash","project":"红绿灯","cwd":"/workspace/其他"}`,
-		`{"session_id":" ","chatId":"z","event":"PreToolUse","toolName":"Bash","workspace":{},"workspacePath":"/workspace/红绿灯"}`,
+		`{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/workspace/红绿灯"}`,
+		`{"sessionId":"s","hookEventName":"PreToolUse","toolName":"Bash","workspace":"/workspace/红绿灯/"}`,
+		`{"conversationId":"s","event":"PreToolUse","toolCall":{"name":"Bash"},"workspace_path":"/workspace/红绿灯/"}`,
+		`{"conversation_id":"s","event":"PreToolUse","toolName":"Bash","workspacePath":"C:\\工作区\\红绿灯\\"}`,
+		`{"thread_id":"s","event":"PreToolUse","toolName":"Bash","workspacePaths":["/workspace/红绿灯","/workspace/第二个"]}`,
+		`{"threadId":"s","event":"PreToolUse","toolName":"Bash","cwd":"/workspace/红绿灯"}`,
+		`{"chat_id":"s","event":"PreToolUse","toolName":"Bash","project":"红绿灯","cwd":"/workspace/其他"}`,
+		`{"session_id":" ","chatId":"s","event":"PreToolUse","toolName":"Bash","workspace":{},"workspacePath":"/workspace/红绿灯"}`,
 	} {
-		event := readHook(HookOptions{Harness: ZCode}, strings.NewReader(payload))
-		if event.SessionID != "z" || event.Name != preToolUse || event.ToolName != "Bash" || event.Project != "红绿灯" || !event.supported() {
-			t.Errorf("ZCode 输入 %s 解析有误，得到 %+v", payload, event)
+		event := readHook(HookOptions{Harness: Claude}, strings.NewReader(payload))
+		if event.SessionID != "s" || event.Name != preToolUse || event.ToolName != "Bash" || event.Project != "红绿灯" || !event.supported() {
+			t.Errorf("Claude 输入 %s 解析有误，得到 %+v", payload, event)
 		}
 	}
-	event := readHook(HookOptions{Harness: ZCode, Event: stop}, strings.NewReader(`{"sessionId":"z","event":"PreToolUse"}`))
+	event := readHook(HookOptions{Harness: Claude, Event: stop}, strings.NewReader(`{"sessionId":"s","event":"PreToolUse"}`))
 	if event.Name != stop {
 		t.Fatalf("显式事件名未优先使用，得到 %+v", event)
 	}
 }
 
-func TestZCodeFallbackSessionID(t *testing.T) {
-	read := func(harness, payload string) Event {
-		return readHook(HookOptions{Harness: harness}, strings.NewReader(payload))
-	}
-	for _, test := range []struct{ start, finish, other string }{
-		{
-			`{"event":"SessionStart","cwd":"C:\\Work\\项目\\"}`,
-			`{"event":"Stop","workspacePath":"c:/work/other/../项目//"}`,
-			`{"event":"Stop","cwd":"D:\\Work\\项目"}`,
-		},
-		{
-			`{"event":"SessionStart","workspace":"\\\\Server\\Share\\Repo\\"}`,
-			`{"event":"Stop","workspacePaths":["//server/share/repo"]}`,
-			`{"event":"Stop","workspace":"//server/other/repo"}`,
-		},
-		{
-			`{"event":"SessionStart","cwd":"/development/./项目"}`,
-			`{"event":"SessionEnd","project":"/development//项目/"}`,
-			`{"event":"Stop","cwd":"/other/项目"}`,
-		},
-		{
-			`{"event":"SessionStart","project":"  我的项目  "}`,
-			`{"event":"Stop","project":"我的项目"}`,
-			`{"event":"Stop","project":"第二个项目"}`,
-		},
+func TestNormalizeLocation(t *testing.T) {
+	for _, test := range []struct{ path, base, location string }{
+		{` C:\Work\other\..\Repo\ `, "Repo", "c:/work/repo"},
+		{`\\Server\Share\Repo\`, "Repo", "//server/share/repo"},
+		{"//server/share/../../Repo", "Repo", "//server/share/repo"},
+		{"/development/./项目//", "项目", "/development/项目"},
+		{"  ", "", ""},
 	} {
-		start, finish, other := read(ZCode, test.start), read(ZCode, test.finish), read(ZCode, test.other)
-		if !strings.HasPrefix(start.SessionID, "zcode-") || start.SessionID != finish.SessionID || start.SessionID == other.SessionID {
-			t.Errorf("回退会话标识有误，得到 %+v、%+v、%+v", start, finish, other)
-		}
-	}
-	for _, harness := range []string{Codex, Antigravity} {
-		if event := read(harness, `{"cwd":"/development/项目"}`); event.SessionID != "" {
-			t.Errorf("%s 生成了回退会话标识，得到 %+v", harness, event)
+		if base, location := normalizeLocation(test.path); base != test.base || location != test.location {
+			t.Errorf("归一化 %q 得到 %q、%q", test.path, base, location)
 		}
 	}
 }
 
-func TestZCodeWorkingDirectoryFallback(t *testing.T) {
-	t.Chdir(t.TempDir())
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(map[string]string{"cwd": cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
-	opts := HookOptions{Harness: ZCode, Event: sessionStart}
-	want := readHook(opts, bytes.NewReader(data))
-	if want.Project != filepath.Base(cwd) || !strings.HasPrefix(want.SessionID, "zcode-") {
-		t.Fatalf("工作目录未生成项目及会话标识：%+v", want)
-	}
-	for _, input := range []string{"", "非 JSON", "null", `{}`, `{"session_id":"残留","cwd":123}`} {
-		if got := readHook(opts, strings.NewReader(input)); got != want {
-			t.Errorf("输入 %q 未按工作目录回退：%+v", input, got)
-		}
-		forwarded := make(chan Event, 1)
-		runHook(t.Context(), opts, strings.NewReader(input), io.Discard, func(_ context.Context, e Event) {
-			forwarded <- e
-		})
-		select {
-		case got := <-forwarded:
-			if got != want {
-				t.Errorf("输入 %q 转发事件有误：%+v", input, got)
+func TestHookRequiresSession(t *testing.T) {
+	for _, harness := range []string{Codex, Antigravity, Claude, DSH} {
+		opts := HookOptions{Harness: harness, Event: sessionStart}
+		for _, input := range []string{"", "非 JSON", "null", `{}`, `{"session_id":"残留","cwd":123}`, `{"cwd":"/工作区/项目"}`} {
+			if got := readHook(opts, strings.NewReader(input)); got.SessionID != "" {
+				t.Errorf("%s 从 %q 生成了无效会话标识：%+v", harness, input, got)
 			}
-		default:
-			t.Errorf("输入 %q 未转发事件", input)
+			runHook(t.Context(), opts, strings.NewReader(input), io.Discard, func(_ context.Context, event Event) {
+				t.Errorf("%s 转发了无效会话：%+v", harness, event)
+			})
 		}
 	}
-	end := readHook(HookOptions{Harness: ZCode}, strings.NewReader(`{"event":"Stop"}`))
-	if end.Name != stop || end.SessionID != want.SessionID || end.Project != want.Project {
-		t.Errorf("同一工作目录的结束事件未关联到原会话：%+v", end)
+}
+
+func TestClaudeNotification(t *testing.T) {
+	for _, test := range []struct {
+		fields, kind, detail string
+		supported            bool
+	}{
+		{`"notification_type":"elicitation_dialog","message":"填写\n表单 sk-test-key"`, "elicitation_dialog", "填写 表单 [已脱敏]", true},
+		{`"notificationType":"permission_prompt","detail":"已有详情","message":"另一条消息"`, "permission_prompt", "已有详情", true},
+		{`"notification_type":"agent_needs_input","message":{"text":"忽略"}`, "agent_needs_input", "", true},
+		{`"message":"等待确认"`, "", "等待确认", true},
+		{`"notification_type":"idle_prompt","notificationType":"elicitation_dialog"`, "idle_prompt", "", false},
+		{`"notificationType":"auth_success"`, "auth_success", "", false},
+		{`"notification_type":"unknown"`, "unknown", "", false},
+	} {
+		input := `{"session_id":"s","hook_event_name":"Notification",` + test.fields + `}`
+		opts := HookOptions{Harness: Claude}
+		event := readHook(opts, strings.NewReader(input))
+		if event.NotificationType != test.kind || event.Detail != test.detail || event.supported() != test.supported {
+			t.Errorf("解析通知 %s 得到 %+v", input, event)
+		}
+		var output bytes.Buffer
+		forwarded := make(chan Event, 1)
+		runHook(t.Context(), opts, strings.NewReader(input), &output, func(_ context.Context, e Event) { forwarded <- e })
+		if output.Len() != 0 || (len(forwarded) > 0) != test.supported {
+			t.Errorf("通知 %q 转发或标准输出有误", test.kind)
+		}
 	}
 	for _, harness := range []string{Codex, Antigravity, DSH} {
-		if got := readHook(HookOptions{Harness: harness, Event: stop}, strings.NewReader("非 JSON")); got.SessionID != "" || got.Project != "" {
-			t.Errorf("%s 不应使用工作目录回退：%+v", harness, got)
+		if (Event{Harness: harness, Name: notification}).supported() {
+			t.Errorf("%s 不应处理通知", harness)
 		}
 	}
 }
@@ -388,8 +367,8 @@ func TestHookOutputWithoutDaemon(t *testing.T) {
 		{Codex, preToolUse, `{}`, ""},
 		{Codex, preToolUse, `{`, ""},
 		{Codex, "", `{"session_id":"a","hook_event_name":"Stop"}`, ""},
-		{ZCode, preToolUse, `{`, ""},
-		{ZCode, "", `{"event":"PermissionRequest","workspace":"C:/Work/Project"}`, ""},
+		{Claude, preToolUse, `{`, ""},
+		{Claude, "", `{"session_id":"s","hook_event_name":"PermissionRequest","cwd":"C:/Work/Project"}`, ""},
 		{Antigravity, preToolUse, "", "{\"decision\":\"allow\"}\n"},
 		{Antigravity, "", `{"conversationId":"a","hookEventName":"PreToolUse","toolCall":{"name":"ask_question"}}`, "{\"decision\":\"allow\"}\n"},
 		{Antigravity, sessionEnd, `{"conversationId":"a"}`, "{}\n"},
@@ -406,7 +385,7 @@ func TestHookOutputWithoutDaemon(t *testing.T) {
 func TestHookDeadline(t *testing.T) {
 	const minWait, maxWait = 1400 * time.Millisecond, 2 * time.Second
 	for _, test := range []struct{ harness, output string }{
-		{Antigravity, "{\"decision\":\"allow\"}\n"}, {ZCode, ""},
+		{Antigravity, "{\"decision\":\"allow\"}\n"}, {Claude, ""},
 	} {
 		t.Run("慢输入/"+test.harness, func(t *testing.T) {
 			input, writer := io.Pipe()

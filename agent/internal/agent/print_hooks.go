@@ -26,8 +26,16 @@ func WriteHooks(output io.Writer, options PrintHooksOptions) error {
 	default:
 		return fmt.Errorf("未知目标系统 %q，请指定 windows、darwin 或 linux", options.OS)
 	}
-	if options.Harness != ZCode && options.Harness != Codex && options.Harness != Antigravity {
-		return fmt.Errorf("未知 Hook 来源 %q，请指定 zcode、codex 或 antigravity", options.Harness)
+	var merge func(map[string]json.RawMessage, string, string, string) error
+	switch options.Harness {
+	case Codex:
+		merge = mergeCodex
+	case Antigravity:
+		merge = mergeAntigravity
+	case Claude:
+		merge = mergeClaude
+	default:
+		return fmt.Errorf("未知 Hook 来源 %q，请指定 codex、antigravity 或 claude", options.Harness)
 	}
 	binary, socket, err := options.paths()
 	if err != nil {
@@ -36,14 +44,7 @@ func WriteHooks(output io.Writer, options PrintHooksOptions) error {
 	if options.SocketPath == "" {
 		socket = omitDefaultHookSocket(options.OS, socket)
 	}
-	if options.Harness == ZCode {
-		return writeZCodeHooks(output, options.OS, binary, socket)
-	}
 	root := make(map[string]json.RawMessage)
-	merge := mergeCodex
-	if options.Harness == Antigravity {
-		merge = mergeAntigravity
-	}
 	if err := merge(root, options.OS, binary, socket); err != nil {
 		return err
 	}
@@ -93,39 +94,4 @@ func omitDefaultHookSocket(goos, socket string) string {
 		return ""
 	}
 	return socket
-}
-
-type HookCommand struct {
-	Event   string `json:"event"`
-	Command string `json:"command"`
-}
-
-func zcodeCommands(goos, binary, socket string) ([]HookCommand, error) {
-	commands := make([]HookCommand, 0, len(zcodeHookEvents))
-	for _, event := range zcodeHookEvents {
-		command, err := buildHookCommandForOS(goos, binary, socket, ZCode, event)
-		if err != nil {
-			return nil, err
-		}
-		commands = append(commands, HookCommand{Event: event, Command: command})
-	}
-	return commands, nil
-}
-
-func writeZCodeHooks(output io.Writer, goos, binary, socket string) error {
-	commands, err := zcodeCommands(goos, binary, socket)
-	if err != nil {
-		return err
-	}
-	return printZCodeCommands(output, commands)
-}
-
-func printZCodeCommands(output io.Writer, commands []HookCommand) error {
-	var text strings.Builder
-	fmt.Fprintln(&text, "在 ZCode Desktop 的 Settings → Hooks 中按事件添加下列命令。")
-	for _, entry := range commands {
-		fmt.Fprintf(&text, "\n%s\n%s\n", entry.Event, entry.Command)
-	}
-	_, err := io.WriteString(output, text.String())
-	return err
 }

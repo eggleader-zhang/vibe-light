@@ -62,9 +62,11 @@ func (table sessionTable) apply(event Event, now time.Time) bool {
 			state = model.StateIdle
 		}
 	case preToolUse:
-		if event.Harness == Antigravity {
+		if event.Harness == Antigravity || event.Harness == Claude && event.ToolName == askUserQuestion {
 			state = model.StateWaitingInput
 		}
+	case notification:
+		state = model.StateWaitingInput
 	}
 	entry.agent = updateAgent(previous, event, state, now)
 	table[key] = entry
@@ -177,6 +179,8 @@ func updateAgent(current model.Agent, event Event, state model.State, now time.T
 		switch {
 		case event.Name == permissionRequest:
 			current.Detail = "等待工具授权"
+		case event.Name == notification:
+			current.Detail = "等待用户输入"
 		case event.Name == postToolUseFailure:
 			current.Detail = "工具执行失败"
 			if event.ToolName != "" {

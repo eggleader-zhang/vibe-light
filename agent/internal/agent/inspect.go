@@ -17,7 +17,7 @@ type InspectOptions struct {
 	Binary         string
 	CodexDir       string
 	GeminiDir      string
-	ZCodeConfig    string
+	ClaudeDir      string
 	DSHSessionsDir string
 	ConfigPath     string
 }
@@ -55,11 +55,11 @@ type HarnessInspection struct {
 		Enabled     bool   `json:"enabled"`
 		SessionsDir string `json:"sessionsDir"`
 	} `json:"dsh"`
-	ZCode struct {
+	Claude struct {
 		HookInspection
-		ConfigPath string        `json:"configPath"`
-		Commands   []HookCommand `json:"commands"`
-	} `json:"zcode"`
+		Detected  bool   `json:"detected"`
+		HooksPath string `json:"hooksPath"`
+	} `json:"claude"`
 }
 
 func Inspect(ctx context.Context, options InspectOptions) (Inspection, error) {
@@ -96,8 +96,8 @@ func inspect(ctx context.Context, options InspectOptions, query func(context.Con
 		DefaultDeviceID: defaults.DeviceID, DefaultDeviceName: defaults.DeviceName,
 	}
 	dirs := InstallOptions{
-		Codex: true, Antigravity: true, ZCode: true,
-		CodexDir: options.CodexDir, GeminiDir: options.GeminiDir, ZCodeConfig: options.ZCodeConfig,
+		Codex: true, Antigravity: true, Claude: true,
+		CodexDir: options.CodexDir, GeminiDir: options.GeminiDir, ClaudeDir: options.ClaudeDir,
 	}
 	if err := dirs.resolveDirs(); err != nil {
 		return Inspection{}, err
@@ -119,13 +119,10 @@ func inspect(ctx context.Context, options InspectOptions, query func(context.Con
 			h.Antigravity.HookInspection = state
 			h.Antigravity.Detected = isDirectory(dirs.GeminiDir)
 			h.Antigravity.HooksPath = target.path
-		case ZCode:
-			h.ZCode.HookInspection = state
-			h.ZCode.ConfigPath = target.path
-			h.ZCode.Commands, err = zcodeCommands(runtime.GOOS, result.CurrentBinary, omitDefaultHookSocket(runtime.GOOS, result.SocketPath))
-			if err != nil {
-				return Inspection{}, err
-			}
+		case Claude:
+			h.Claude.HookInspection = state
+			h.Claude.Detected = isDirectory(dirs.ClaudeDir)
+			h.Claude.HooksPath = target.path
 		}
 	}
 	sessions := cfg.dshSessionsDir()
@@ -147,9 +144,6 @@ func isDirectory(path string) bool {
 }
 
 func (target hookTarget) inspect(goos, binary string) (HookInspection, error) {
-	if target.path == "" {
-		return HookInspection{}, nil
-	}
 	data, err := os.ReadFile(target.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return HookInspection{}, nil

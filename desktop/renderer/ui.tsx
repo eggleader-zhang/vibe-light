@@ -10,13 +10,14 @@ const paths = {
   settings: 'm9.5 3-.5 2.6-2 .9-2.3-.8-2 3.5 1.9 1.7v2.2l-1.9 1.7 2 3.5 2.4-.8 1.9.9.5 2.6h5l.5-2.6 1.9-.9 2.4.8 2-3.5-1.9-1.7v-2.2l1.9-1.7-2-3.5-2.4.8-1.9-.9-.5-2.6Zm5.5 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   refresh: 'M20 10a8 8 0 1 0-.6 6M20 4v6h-6', exit: 'M10 4H5v16h5m4-13 5 5-5 5m-5-5h10',
   log: 'M5 3h10l4 4v14H5zM8 11h8m-8 4h6', copy: 'M8 8h12v13H8zM16 4V2H3v14h2',
-  folder: 'M3 6h6l2 2h10v12H3z', device: 'M3 4h18v12H3zM9 20h6m-3-4v4',
+  device: 'M3 4h18v12H3zM9 20h6m-3-4v4',
   link: 'm9 15 6-6m-5-1 2-2a4.3 4.3 0 0 1 6 6l-2 2m-2 2-2 2a4.3 4.3 0 0 1-6-6l2-2',
   key: 'M14 4a6 6 0 0 0-6 7L3 16v5h5v-3h3l3-3a5.5 5.5 0 1 0 0-11Zm2.5 3.5h.1',
   pulse: 'M2 13h5l3-8 4 14 3-8 2 2h3',
   codex: 'm7 8 4 4-4 4m6 0h5', antigravity: 'm3 17 8-12h2l8 12M6 15c3 0 5-1 6-4 1 3 3 4 6 4',
   dsh: 'M3 9c3 0 4 2 5 3 3 3 7 3 10-1l3-3-1 6c-3 5-7 6-12 3-3-2-4-5-5-8Zm12 1 2-4 2 3',
-  zcode: 'M5 6h13L6 18h13', alert: 'M12 5v8m0 4h.01', file: 'M6 3h8l4 4v14H6zM14 3v5h4',
+  claude: 'M12 2v20M2 12h20M7 3.5l10 17M4 7.5l16 9M3.5 17l17-10M7.5 20l9-16',
+  alert: 'M12 5v8m0 4h.01',
 }
 export type IconName = keyof typeof paths
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {

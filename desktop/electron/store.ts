@@ -13,9 +13,6 @@ function preferences(value: Partial<Preferences> | null, releaseTag = ''): Prefe
     updateSource: value?.updateSource === 'mirror' ? 'mirror' : 'github',
     updateMirrorUrl,
     includePrerelease: typeof value?.includePrerelease === 'boolean' ? value.includePrerelease : releaseTag.startsWith('main-'),
-    zcodeConfigPath: typeof value?.zcodeConfigPath === 'string' ? value.zcodeConfigPath : '',
-    zcodeCheckedEvents: Array.isArray(value?.zcodeCheckedEvents)
-      ? [...new Set(value.zcodeCheckedEvents.filter((item): item is string => typeof item === 'string'))] : [],
     paused: value?.paused === true,
     onboardingCompleted: value?.onboardingCompleted === true,
   }

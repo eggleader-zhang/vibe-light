@@ -167,30 +167,30 @@ func runHook(args []string, configPath string, input io.Reader, output io.Writer
 	agent.RunHook(context.Background(), options, input, output)
 }
 
-func harnessPaths(set *flag.FlagSet, codex, gemini, zcode *string) {
+func harnessPaths(set *flag.FlagSet, codex, gemini, claude *string) {
 	set.StringVar(codex, "codex-dir", "", "Codex 配置目录")
 	set.StringVar(gemini, "gemini-dir", "", "Antigravity 配置目录")
-	set.StringVar(zcode, "zcode-config", "", "ZCode Hook 的 JSON 配置路径，省略时使用手动配置模式")
+	set.StringVar(claude, "claude-dir", "", "Claude Code 配置目录")
 }
 
 func runManageHooks(command string, args []string, configPath string, output, stderr io.Writer) error {
 	set := flags(command, stderr)
 	options := agent.InstallOptions{ConfigPath: configPath}
 	set.Usage = func() {
-		fmt.Fprintf(stderr, "用法  vibe-agent %s <codex|antigravity|zcode|--all> [选项]\n", command)
+		fmt.Fprintf(stderr, "用法  vibe-agent %s <codex|antigravity|claude|--all> [选项]\n", command)
 		set.PrintDefaults()
 	}
-	harnessPaths(set, &options.CodexDir, &options.GeminiDir, &options.ZCodeConfig)
+	harnessPaths(set, &options.CodexDir, &options.GeminiDir, &options.ClaudeDir)
 	set.BoolVar(&options.JSON, "json", false, "输出 JSON")
 	var all bool
 	if command == "install" {
-		set.BoolVar(&all, "all", false, "安装 Codex 和 Antigravity Hook")
+		set.BoolVar(&all, "all", false, "安装 Codex、Antigravity 和 Claude Code CLI 的托管 Hook")
 		set.BoolVar(&options.EnableCodexFeature, "enable-codex-feature", false, "在 Codex 的 config.toml 中自动启用 hooks")
 		set.StringVar(&options.Binary, "binary", "", "Hook 使用的 vibe-agent 路径")
 		set.StringVar(&options.SocketPath, "socket", "", "本机端点路径")
 		set.StringVar(&options.ConfigPath, "config", configPath, "代理配置文件路径")
 	} else {
-		set.BoolVar(&all, "all", false, "卸载 Codex、Antigravity 和已指定配置路径的 ZCode 托管 Hook")
+		set.BoolVar(&all, "all", false, "卸载 Codex、Antigravity 和 Claude Code CLI 的托管 Hook")
 	}
 	// 分段解析，让安装目标和选项可以交错书写。
 	for len(args) > 0 {
@@ -206,28 +206,24 @@ func runManageHooks(command string, args []string, configPath string, output, st
 			options.Codex = true
 		case agent.Antigravity:
 			options.Antigravity = true
-		case agent.ZCode:
-			options.ZCode = true
+		case agent.Claude:
+			options.Claude = true
 		default:
-			return fmt.Errorf("未知 Hook 目标，请指定 codex、antigravity、zcode 或 --all")
+			return fmt.Errorf("未知 Hook 目标，请指定 codex、antigravity、claude 或 --all")
 		}
 		args = args[1:]
 	}
 	options.Codex = options.Codex || all
 	options.Antigravity = options.Antigravity || all
+	options.Claude = options.Claude || all
 	action := agent.Install
 	if command == "uninstall" {
 		action = agent.Uninstall
-		options.ZCode = options.ZCode || all && options.ZCodeConfig != ""
 	}
 	if err := action(options, output); err != nil {
 		if options.JSON {
 			return writeJSONError(output, err)
 		}
-		return err
-	}
-	if command == "install" && all && !options.ZCode && !options.JSON {
-		_, err := fmt.Fprintln(output, "如需配置 ZCode，请运行 vibe-agent print-hooks zcode。")
 		return err
 	}
 	return nil
@@ -236,7 +232,7 @@ func runManageHooks(command string, args []string, configPath string, output, st
 func runInspect(args []string, configPath string, output, stderr io.Writer) error {
 	set := flags("inspect", stderr)
 	var options agent.InspectOptions
-	harnessPaths(set, &options.CodexDir, &options.GeminiDir, &options.ZCodeConfig)
+	harnessPaths(set, &options.CodexDir, &options.GeminiDir, &options.ClaudeDir)
 	set.StringVar(&options.Binary, "binary", "", "用于检查 Hook 路径的可执行文件")
 	set.StringVar(&options.ConfigPath, "config", configPath, "代理配置文件路径")
 	set.StringVar(&options.DSHSessionsDir, "dsh-sessions-dir", "", "DeepSeek Harness 会话目录")
@@ -254,7 +250,7 @@ func runInspect(args []string, configPath string, output, stderr io.Writer) erro
 func runPrintHooks(args []string, configPath string, output, stderr io.Writer) error {
 	set := flags("print-hooks", stderr)
 	set.Usage = func() {
-		fmt.Fprintln(stderr, "用法  vibe-agent print-hooks <zcode|codex|antigravity> [选项]")
+		fmt.Fprintln(stderr, "用法  vibe-agent print-hooks <codex|antigravity|claude> [选项]")
 		set.PrintDefaults()
 	}
 	options := agent.PrintHooksOptions{ConfigPath: configPath}
@@ -267,7 +263,7 @@ func runPrintHooks(args []string, configPath string, output, stderr io.Writer) e
 	}
 	args = set.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("请为 print-hooks 指定 zcode、codex 或 antigravity")
+		return fmt.Errorf("请为 print-hooks 指定 codex、antigravity 或 claude")
 	}
 	options.Harness = args[0]
 	if err := parseFlags(set, args[1:]); err != nil {
@@ -337,10 +333,10 @@ func usage(output io.Writer) {
   hook           转发 Harness Hook 事件
   config-save    从标准输入合并并保存配置（需 --stdin-json）
   test-connection 探测中转服务上报接口
-  install        安装 codex、antigravity、zcode 或 --all
-  uninstall      移除指定 Harness 的托管 Hook
+  install        安装 codex、antigravity、claude 或 --all
+  uninstall      卸载 codex、antigravity、claude 或 --all
   inspect        检查代理配置、本机端点和 Harness 安装状态
-  print-hooks    输出 zcode、codex 或 antigravity 的 Hook 配置
+  print-hooks    输出 codex、antigravity 或 claude 的 Hook 配置
   status         查询本机代理状态
   launchd-plist  输出 macOS LaunchAgent 配置
   version        输出版本号，也可使用 --version 或 -version`)

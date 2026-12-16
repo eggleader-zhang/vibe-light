@@ -1,10 +1,10 @@
 import { hostname } from 'node:os'
-import { extname, isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { normalizeRelayUrl, redactLog } from '../shared/helpers.ts'
 import { isSafeReleaseUrl, normalizeMirrorUrl } from '../shared/update.ts'
 import type { DesktopSnapshot, Harness, Inspection, SetupInput, SetupProgress, UpdateSettingsInput } from '../shared/types.ts'
 import { LogBuffer } from './logs.ts'
-import { Sidecar } from './sidecar.ts'
+import { managedHarnesses, Sidecar } from './sidecar.ts'
 import { PreferenceStore } from './store.ts'
 import { Updater } from './updater.ts'
 
@@ -30,12 +30,6 @@ interface LoginItems {
 
 export function errorText(error: unknown) {
   return redactLog(error instanceof Error ? error.message : String(error))
-}
-function checkPath(path: string) {
-  if (typeof path !== 'string' || (path && (!isAbsolute(path) || extname(path).toLowerCase() !== '.json' || path.includes('\0')))) {
-    throw new Error('请指定 ZCode JSON 配置文件的绝对路径。')
-  }
-  return path
 }
 
 export class Controller {
@@ -164,7 +158,7 @@ export class Controller {
   refresh() {
     return this.operation(async () => {
       try {
-        const inspection = await this.agent.synchronize(this.store.value.zcodeConfigPath)
+        const inspection = await this.agent.synchronize()
         this.state.inspection = inspection
         if (this.configured && !this.store.value.paused) await this.launch(inspection)
         this.state.autostart = await this.login.read()
@@ -183,11 +177,10 @@ export class Controller {
       progress(0, '正在验证公网连通性')
       let restoreReporting = false
       try {
-        if (!input || !['relayUrl', 'token', 'deviceName', 'deviceId', 'dshSessionsDir', 'zcodeConfigPath']
+        if (!input || !['relayUrl', 'token', 'deviceName', 'deviceId', 'dshSessionsDir']
           .every(key => typeof input[key as keyof SetupInput] === 'string')) throw new Error('连接配置格式无效。')
         const relayUrl = normalizeRelayUrl(input.relayUrl)
-        const path = checkPath(input.zcodeConfigPath.trim())
-        const before = this.state.inspection ?? await this.agent.synchronize(path)
+        const before = this.state.inspection ?? await this.agent.synchronize()
         const deviceName = input.deviceName.trim()
         if (!deviceName) throw new Error('请填写设备名称。')
         const token = input.token.trim()
@@ -205,18 +198,17 @@ export class Controller {
         }
         this.log('连接验证通过，延迟 ' + probe.latencyMs + ' 毫秒。已保存连接配置。')
         progress(1, '正在检测本机智能体')
-        let inspection = await this.agent.inspect(path)
+        let inspection = await this.agent.inspect()
         this.state.inspection = inspection
-        this.store.update({ zcodeConfigPath: path })
-        for (const key of ['codex', 'antigravity'] as const) {
+        for (const key of managedHarnesses) {
           if (!inspection.harnesses[key].detected) continue
-          const name = key === 'codex' ? 'Codex' : 'Antigravity'
+          const name = { codex: 'Codex', antigravity: 'Antigravity', claude: 'Claude Code (CLI)' }[key]
           progress(1, '正在配置 ' + name + ' Hooks')
           await this.agent.installHarness(key, { enableCodexFeature: key === 'codex' })
           this.log('已适配 ' + name + '。')
         }
         progress(2, '正在启动后台代理')
-        inspection = await this.agent.inspect(path)
+        inspection = await this.agent.inspect()
         this.state.inspection = inspection
         await this.launch(inspection)
         restoreReporting = false
@@ -228,7 +220,7 @@ export class Controller {
           this.log(loginError)
         }
         this.store.update({ onboardingCompleted: true })
-        this.state.inspection = await this.agent.inspect(path)
+        this.state.inspection = await this.agent.inspect()
         this.state.error = loginError
         this.state.progress = { step: 2, phase: loginError ? 'failed' : 'complete', message: loginError || '配置完成' }
         this.log('连接与自动适配已完成。')
@@ -268,7 +260,7 @@ export class Controller {
         this.state.statusError = ''
       } else {
         try {
-          await this.launch(await this.agent.inspect(this.store.value.zcodeConfigPath))
+          await this.launch(await this.agent.inspect())
           this.store.update({ paused: false })
         } catch (error) {
           if (this.store.value.paused) await this.agent.pause()
@@ -282,26 +274,23 @@ export class Controller {
 
   setHarness(harness: Harness, enabled: boolean) {
     return this.operation(async () => {
-      const path = this.store.value.zcodeConfigPath
       try {
         if (harness === 'dsh') {
           await this.agent.saveConfig({ dshSessionsDir: enabled ? '' : 'off' })
           if (!this.store.value.paused) {
             await this.agent.pause()
-            const inspection = await this.agent.inspect(path)
+            const inspection = await this.agent.inspect()
             this.state.inspection = inspection
             await this.launch(inspection)
           }
         } else {
-          if (!['codex', 'antigravity', 'zcode'].includes(harness)) throw new Error('不支持的智能体。')
-          if (harness === 'zcode' && !path) throw new Error('请先选择 ZCode 的 JSON 配置文件。')
-          const opts = { zcodeConfigPath: harness === 'zcode' ? path : undefined, enableCodexFeature: harness === 'codex' }
-          if (enabled) await this.agent.installHarness(harness, opts)
-          else await this.agent.uninstallHarness(harness, opts)
+          if (!managedHarnesses.includes(harness)) throw new Error('不支持的智能体。')
+          if (enabled) await this.agent.installHarness(harness, { enableCodexFeature: harness === 'codex' })
+          else await this.agent.uninstallHarness(harness)
         }
       } finally {
         // Hook 文件和功能开关可能只更新了一项，以磁盘状态刷新徽章。
-        try { this.state.inspection = await this.agent.inspect(path) } catch (error) {
+        try { this.state.inspection = await this.agent.inspect() } catch (error) {
           this.state.error = '无法刷新智能体状态。' + errorText(error)
           this.log(this.state.error)
         }
@@ -310,27 +299,6 @@ export class Controller {
     })
   }
 
-  useZcodeFile(path: string) {
-    return this.operation(async () => {
-      const inspection = await this.agent.inspect(checkPath(path))
-      this.store.update({ zcodeConfigPath: path })
-      this.state.inspection = inspection
-    })
-  }
-  command(event: string) {
-    const command = this.state.inspection?.harnesses.zcode.commands.find(item => item.event === event)
-    if (!command) throw new Error('事件命令尚未就绪，请重新检测。')
-    return command.command
-  }
-  setZcodeEvent(event: string, checked: boolean) {
-    return this.operation(async () => {
-      this.command(event)
-      const entries = new Set(this.store.value.zcodeCheckedEvents)
-      if (checked) entries.add(event)
-      else entries.delete(event)
-      this.store.update({ zcodeCheckedEvents: [...entries] })
-    })
-  }
   async dispose() {
     this.closing = true
     this.epoch++

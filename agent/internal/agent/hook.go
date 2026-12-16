@@ -3,7 +3,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,7 +21,7 @@ import (
 const (
 	Codex       = "codex"
 	Antigravity = "antigravity"
-	ZCode       = "zcode"
+	Claude      = "claude"
 	DSH         = "dsh"
 
 	sessionStart       = "SessionStart"
@@ -31,11 +30,14 @@ const (
 	postToolUseFailure = "PostToolUseFailure"
 	userPromptSubmit   = "UserPromptSubmit"
 	permissionRequest  = "PermissionRequest"
+	notification       = "Notification"
 	stop               = "Stop"
 	sessionEnd         = "SessionEnd"
 	preInvocation      = "PreInvocation"
 	postInvocation     = "PostInvocation"
 	askQuestion        = "ask_question"
+	askUserQuestion    = "AskUserQuestion"
+	elicitationDialog  = "elicitation_dialog"
 
 	hookTimeout       = 1500 * time.Millisecond
 	transcriptTimeout = 150 * time.Millisecond
@@ -45,15 +47,16 @@ const (
 )
 
 type Event struct {
-	Harness       string `json:"harness"`
-	SessionID     string `json:"sessionId"`
-	Name          string `json:"event"`
-	Project       string `json:"project"`
-	Title         string `json:"title"`
-	FallbackTitle string `json:"fallbackTitle,omitempty"`
-	Detail        string `json:"detail"`
-	ToolName      string `json:"toolName"`
-	FullyIdle     *bool  `json:"fullyIdle,omitempty"`
+	Harness          string `json:"harness"`
+	SessionID        string `json:"sessionId"`
+	Name             string `json:"event"`
+	Project          string `json:"project"`
+	Title            string `json:"title"`
+	FallbackTitle    string `json:"fallbackTitle,omitempty"`
+	Detail           string `json:"detail"`
+	ToolName         string `json:"toolName"`
+	NotificationType string `json:"notificationType,omitempty"`
+	FullyIdle        *bool  `json:"fullyIdle,omitempty"`
 }
 
 type HookOptions struct {
@@ -105,6 +108,10 @@ type hookPayload struct {
 	ToolCall            struct {
 		Name string `json:"name"`
 	} `json:"toolCall"`
+
+	NotificationType      string          `json:"notification_type"`
+	CamelNotificationType string          `json:"notificationType"`
+	Message               json.RawMessage `json:"message"`
 }
 
 func RunHook(parent context.Context, options HookOptions, input io.Reader, output io.Writer) {
@@ -122,7 +129,7 @@ func RunHook(parent context.Context, options HookOptions, input io.Reader, outpu
 // runHook 将读取输入、解析配置和本地请求限制在同一个时间预算内。
 func runHook(parent context.Context, options HookOptions, input io.Reader, output io.Writer, forward func(context.Context, Event)) {
 	switch options.Harness {
-	case Codex, Antigravity, ZCode, DSH:
+	case Codex, Antigravity, Claude, DSH:
 	default:
 		return
 	}
@@ -189,11 +196,7 @@ func readHook(options HookOptions, input io.Reader) Event {
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	var payload hookPayload
 	if err != nil || json.Unmarshal(data, &payload) != nil {
-		if event.Harness != ZCode {
-			return event
-		}
-		// ZCode 可能只通过命令行传入事件名，不使用解码失败时残留的字段。
-		payload = hookPayload{}
+		return event
 	}
 	if event.Name == "" {
 		event.Name = firstText(payload.Name, payload.CamelName, firstHookString(payload.Event))
@@ -205,20 +208,8 @@ func readHook(options HookOptions, input io.Reader) Event {
 		firstText(payload.WorkspacePaths...),
 		firstHookString(payload.ProjectDir, payload.CamelProjectDir, payload.Root))
 	event.Project = payload.Project
-	if event.Harness == ZCode {
-		// 优先沿用宿主提供的项目，缺少定位信息时用进程工作目录关联同一会话。
-		cwd = firstText(cwd, event.Project)
-		if cwd == "" {
-			cwd, _ = os.Getwd()
-		}
-		base, location := zcodeLocation(cwd)
-		event.Project = firstText(event.Project, base)
-		if event.SessionID == "" && location != "" {
-			sum := sha256.Sum256([]byte(location))
-			event.SessionID = fmt.Sprintf("%s-%x", ZCode, sum[:8])
-		}
-	} else if event.Project == "" && event.Harness == DSH {
-		event.Project, _ = zcodeLocation(cwd)
+	if event.Project == "" && (event.Harness == DSH || event.Harness == Claude) {
+		event.Project, _ = normalizeLocation(cwd)
 	} else if event.Project == "" && cwd != "" {
 		event.Project = filepath.Base(cwd)
 	}
@@ -246,6 +237,10 @@ func readHook(options HookOptions, input io.Reader) Event {
 		}
 	}
 	event.Detail = payload.Detail
+	event.NotificationType = firstText(payload.NotificationType, payload.CamelNotificationType)
+	if event.Detail == "" && event.Name == notification {
+		event.Detail = firstHookString(payload.Message)
+	}
 	event.FullyIdle = payload.FullyIdle
 	event.ToolName = firstText(payload.ToolName, payload.CamelToolName, payload.ToolCall.Name)
 	return event.clean()
@@ -434,8 +429,8 @@ func readTranscriptTitle(path string) (explicitTitle, fallbackTitle string) {
 	return "", fallbackTitle
 }
 
-// zcodeLocation 归一化工作目录，同时为显示保留目录名的大小写。
-func zcodeLocation(value string) (base, location string) {
+// normalizeLocation 归一化工作目录，同时为显示保留目录名的大小写。
+func normalizeLocation(value string) (base, location string) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", ""
@@ -476,12 +471,17 @@ func firstText(values ...string) string {
 
 func (e Event) supported() bool {
 	switch e.Harness {
-	case Codex, ZCode, DSH:
+	case Codex, Claude, DSH:
 		switch e.Name {
 		case sessionStart, preToolUse, postToolUse, userPromptSubmit, permissionRequest, stop, sessionEnd:
 			return true
 		case postToolUseFailure:
 			return e.Harness != Codex
+		case notification:
+			switch e.NotificationType {
+			case "", elicitationDialog, "permission_prompt", "agent_needs_input":
+				return e.Harness == Claude
+			}
 		}
 	case Antigravity:
 		switch e.Name {

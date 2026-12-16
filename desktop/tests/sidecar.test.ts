@@ -33,10 +33,11 @@ if (command === 'daemon') {
   const input = fs.readFileSync(0, 'utf8')
   const data = input ? JSON.parse(input) : {}
   if (command === 'inspect') {
-    const pathMismatch = !fs.existsSync(${JSON.stringify(fixed)})
-    console.log(JSON.stringify({harnesses: {codex:{hooksInstalled:true, pathMismatch}, antigravity:{hooksInstalled:false,pathMismatch:false}}}))
+    const hook = name => ({hooksInstalled: true, pathMismatch: !fs.existsSync(${JSON.stringify(fixed)} + name)})
+    console.log(JSON.stringify({harnesses: {codex: hook('codex'), claude: hook('claude'),
+      antigravity: {hooksInstalled: false, pathMismatch: false}}}))
   } else if (command === 'install' || command === 'uninstall') {
-    if (command === 'install' && args[1] === 'codex') fs.writeFileSync(${JSON.stringify(fixed)}, '')
+    if (command === 'install') fs.writeFileSync(${JSON.stringify(fixed)} + args[1], '')
     console.log('{"ok":true,"results":[]}')
   } else if (command === 'test-connection') {
     console.log(JSON.stringify({ok:false,error:'测试拒绝',statusCode:403,latencyMs:6,normalizedRelayUrl:data.relayUrl,endpoint:''}))
@@ -56,26 +57,31 @@ if (command === 'daemon') {
   const listCalls = async (): Promise<string[][]> => (await readFile(calls, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   const inspection = await agent.synchronize()
   assert.equal(inspection.harnesses.codex.pathMismatch, false)
-  assert.deepEqual((await listCalls()).slice(0, 3), [
+  assert.equal(inspection.harnesses.claude.pathMismatch, false)
+  assert.deepEqual(await listCalls(), [
     ['inspect', '--json', '--binary', stable], ['install', 'codex', '--binary', stable, '--json'],
+    ['install', 'claude', '--binary', stable, '--json'],
     ['inspect', '--json', '--binary', stable],
   ])
   assert.equal((await stat(stable)).mode & 0o777, 0o755)
   const initial = await stat(stable)
   await agent.synchronize()
   assert.equal((await stat(stable)).ino, initial.ino)
+  assert.equal((await listCalls()).length, 5)
   const secret = 'local-token-fixture'
   assert.equal((await agent.testConnection({ relayUrl: 'https://relay.test', token: secret })).ok, false)
   assert.equal((await agent.saveConfig({ token: secret, deviceName: '测试机' })).hasToken, true)
   await assert.rejects(agent.saveConfig({ deviceName: '失败', token: secret }), (e: Error) => e.message.includes('写入失败') && !e.message.includes(secret))
-  await agent.inspect('/Z Code/config.json')
+  await agent.inspect()
   await agent.installHarness('codex', { enableCodexFeature: true })
-  await agent.uninstallHarness('--all', { zcodeConfigPath: '/Z Code/config.json' })
+  await agent.uninstallHarness('claude')
+  await agent.uninstallHarness('--all')
   const argumentsUsed = await listCalls()
-  assert.deepEqual(argumentsUsed.slice(-3), [
-    ['inspect', '--json', '--binary', stable, '--zcode-config', '/Z Code/config.json'],
+  assert.deepEqual(argumentsUsed.slice(-4), [
+    ['inspect', '--json', '--binary', stable],
     ['install', 'codex', '--binary', stable, '--enable-codex-feature', '--json'],
-    ['uninstall', '--all', '--zcode-config', '/Z Code/config.json', '--json'],
+    ['uninstall', 'claude', '--json'],
+    ['uninstall', '--all', '--json'],
   ])
   assert.doesNotMatch(JSON.stringify(argumentsUsed), /local-token-fixture/)
   await agent.resume()

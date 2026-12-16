@@ -28,6 +28,7 @@ async function digest(path: string) {
   return hash.digest('hex')
 }
 const retryDelays = [1000, 2000, 5000, 10000]
+export const managedHarnesses = ['codex', 'antigravity', 'claude'] as const
 
 export class Sidecar {
   readonly stablePath: string
@@ -62,7 +63,7 @@ export class Sidecar {
       : '找不到本机代理，请准备 resources/bin/' + folder + '/' + name + ' 或设置 VIBE_AGENT_BIN。')
   }
 
-  async synchronize(zcodeConfigPath?: string): Promise<Inspection> {
+  async synchronize(): Promise<Inspection> {
     const source = await this.source()
     const target = this.stablePath
     const exists = await isFile(target)
@@ -84,7 +85,7 @@ export class Sidecar {
       }
       let result = await this.inspect()
       let repaired = false
-      for (const key of ['codex', 'antigravity'] as const) {
+      for (const key of managedHarnesses) {
         const hook = result.harnesses[key]
         if (hook.hooksInstalled && hook.pathMismatch) {
           // 只刷新路径，保留用户现有的 Codex 功能开关。
@@ -93,7 +94,7 @@ export class Sidecar {
           repaired = true
         }
       }
-      if (repaired || zcodeConfigPath) result = await this.inspect(zcodeConfigPath)
+      if (repaired) result = await this.inspect()
       return result
     } finally {
       if (restart && !this.disposed) await this.resume()
@@ -139,9 +140,8 @@ export class Sidecar {
     })
   }
 
-  inspect(zcodeConfigPath?: string) {
-    return this.json<Inspection>(['inspect', '--json', '--binary', this.stablePath,
-      ...(zcodeConfigPath ? ['--zcode-config', zcodeConfigPath] : [])])
+  inspect() {
+    return this.json<Inspection>(['inspect', '--json', '--binary', this.stablePath])
   }
   testConnection(payload: Pick<ConfigPayload, 'relayUrl' | 'token' | 'deviceId' | 'deviceName'>) {
     return this.json<ConnectionResult>(['test-connection', '--stdin-json'], payload)
@@ -151,12 +151,10 @@ export class Sidecar {
   }
   installHarness(target: HookTarget, opts: HookOptions = {}) {
     return this.json<HooksResult>(['install', target, '--binary', this.stablePath,
-      ...(opts.enableCodexFeature ? ['--enable-codex-feature'] : []),
-      ...(opts.zcodeConfigPath ? ['--zcode-config', opts.zcodeConfigPath] : []), '--json'])
+      ...(opts.enableCodexFeature ? ['--enable-codex-feature'] : []), '--json'])
   }
-  uninstallHarness(target: HookTarget, opts: HookOptions = {}) {
-    return this.json<HooksResult>(['uninstall', target,
-      ...(opts.zcodeConfigPath ? ['--zcode-config', opts.zcodeConfigPath] : []), '--json'])
+  uninstallHarness(target: HookTarget) {
+    return this.json<HooksResult>(['uninstall', target, '--json'])
   }
   getStatus() { return this.json<StatusSnapshot>(['status', '--json']) }
 

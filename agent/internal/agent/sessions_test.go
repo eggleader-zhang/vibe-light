@@ -9,7 +9,7 @@ import (
 )
 
 func TestSessionTitleUpdates(t *testing.T) {
-	for _, harness := range []string{ZCode, Codex} {
+	for _, harness := range []string{Claude, Codex} {
 		t.Run(harness, func(t *testing.T) {
 			now := time.Unix(1796700000, 0)
 			table := make(sessionTable)
@@ -62,9 +62,9 @@ func TestPermissionDebounce(t *testing.T) {
 }
 
 func TestCancelPermission(t *testing.T) {
-	for _, harness := range []string{Codex, ZCode} {
+	for _, harness := range []string{Codex, Claude} {
 		events := []string{preToolUse, postToolUse, stop, sessionEnd, userPromptSubmit}
-		if harness == ZCode {
+		if harness == Claude {
 			events = append(events, postToolUseFailure)
 		}
 		for _, name := range events {
@@ -99,15 +99,15 @@ func TestCancelPermission(t *testing.T) {
 	}
 }
 
-func TestZCodeSessionEvents(t *testing.T) {
+func TestClaudeSessionEvents(t *testing.T) {
 	now := time.Unix(1796700000, 0)
 	table := make(sessionTable)
-	key := sessionKey{harness: ZCode, id: "z"}
+	key := sessionKey{harness: Claude, id: "s"}
 	apply := func(name string, at time.Time) bool {
 		t.Helper()
 		event := Event{Harness: key.harness, SessionID: key.id, Name: name}
 		if !event.supported() {
-			t.Fatalf("ZCode 不支持事件 %s", name)
+			t.Fatalf("Claude 不支持事件 %s", name)
 		}
 		return table.apply(event, at)
 	}
@@ -149,22 +149,55 @@ func TestZCodeSessionEvents(t *testing.T) {
 	if !apply(sessionEnd, due.Add(4*time.Second)) || len(table) != 0 {
 		t.Fatalf("会话结束后仍有会话，得到 %+v", table)
 	}
-	if (Event{Harness: Codex, Name: postToolUseFailure}).supported() || (Event{Harness: ZCode, Name: preInvocation}).supported() {
+	if (Event{Harness: Codex, Name: postToolUseFailure}).supported() || (Event{Harness: Claude, Name: preInvocation}).supported() {
 		t.Fatal("接受了来源不支持的事件")
 	}
 }
 
-func TestZCodeToolFailureDetail(t *testing.T) {
+func TestClaudeWaitingInput(t *testing.T) {
+	now := time.Unix(1796700000, 0)
+	table := make(sessionTable)
+	key := sessionKey{harness: Claude, id: "s"}
+	for _, test := range []struct {
+		event  Event
+		state  model.State
+		detail string
+	}{
+		{Event{Name: preToolUse, ToolName: askUserQuestion}, model.StateWaitingInput, "等待用户回答"},
+		{Event{Name: preToolUse, ToolName: "Bash"}, model.StateRunning, "工具 Bash"},
+		{Event{Name: permissionRequest}, model.StateRunning, "工具 Bash"},
+		{Event{Name: notification, NotificationType: "elicitation_dialog"}, model.StateWaitingInput, "等待用户输入"},
+		{Event{Name: postToolUse}, model.StateRunning, ""},
+		{Event{Name: notification, NotificationType: "agent_needs_input", Detail: "请确认"}, model.StateWaitingInput, "请确认"},
+		{Event{Name: postToolUseFailure}, model.StateRunning, "工具执行失败"},
+	} {
+		event := test.event
+		event.Harness, event.SessionID = key.harness, key.id
+		if !event.supported() {
+			t.Fatalf("未接受事件 %+v", event)
+		}
+		table.apply(event, now)
+		if got := table[key].agent; got.State != test.state || got.Detail != test.detail {
+			t.Errorf("%s 后状态或详情有误：%+v", event.Name, got)
+		}
+		if event.Name == notification && !table[key].permissionAt.IsZero() {
+			t.Error("交互通知未取消待处理的授权防抖")
+		}
+		now = now.Add(time.Second)
+	}
+}
+
+func TestClaudeToolFailureDetail(t *testing.T) {
 	for _, test := range []struct{ tool, detail, want string }{
 		{"Bash", "", "工具 Bash 执行失败"},
 		{"", "", "工具执行失败"},
 		{"Bash", "命令退出码 1", "命令退出码 1"},
 		{strings.Repeat("工", model.MaxDetail), "", "工具 " + strings.Repeat("工", model.MaxDetail-8) + " 执行失败"},
 	} {
-		event := Event{Harness: ZCode, SessionID: "z", Name: postToolUseFailure, ToolName: test.tool, Detail: test.detail}
+		event := Event{Harness: Claude, SessionID: "s", Name: postToolUseFailure, ToolName: test.tool, Detail: test.detail}
 		table := make(sessionTable)
 		table.apply(event, time.Unix(1796700000, 0))
-		if got := table[sessionKey{harness: ZCode, id: "z"}].agent; got.State != model.StateRunning || got.Detail != test.want {
+		if got := table[sessionKey{harness: Claude, id: "s"}].agent; got.State != model.StateRunning || got.Detail != test.want {
 			t.Errorf("工具失败后的会话为 %+v，期望详情 %q", got, test.want)
 		}
 	}

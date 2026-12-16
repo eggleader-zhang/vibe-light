@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 type hookTarget struct {
@@ -17,16 +18,18 @@ type hookTarget struct {
 }
 
 type hookResult struct {
-	Harness             string        `json:"harness"`
-	Path                string        `json:"path"`
-	Changed             bool          `json:"changed"`
-	FeatureHooksEnabled *bool         `json:"featureHooksEnabled,omitempty"`
-	Commands            []HookCommand `json:"commands,omitempty"`
-	Message             string        `json:"message,omitempty"`
+	Harness             string `json:"harness"`
+	Path                string `json:"path"`
+	Changed             bool   `json:"changed"`
+	FeatureHooksEnabled *bool  `json:"featureHooksEnabled,omitempty"`
+	Message             string `json:"message,omitempty"`
 }
 
 func (o *InstallOptions) resolveDirs() error {
-	if o.Codex && o.CodexDir == "" || o.Antigravity && o.GeminiDir == "" {
+	if o.ClaudeDir == "" {
+		o.ClaudeDir = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	}
+	if o.Codex && o.CodexDir == "" || o.Antigravity && o.GeminiDir == "" || o.Claude && o.ClaudeDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return fmt.Errorf("无法确定 Hook 安装目录：%w", err)
@@ -36,6 +39,9 @@ func (o *InstallOptions) resolveDirs() error {
 		}
 		if o.GeminiDir == "" {
 			o.GeminiDir = filepath.Join(home, ".gemini", "config")
+		}
+		if o.ClaudeDir == "" {
+			o.ClaudeDir = filepath.Join(home, ".claude")
 		}
 	}
 	return nil
@@ -49,8 +55,8 @@ func (o InstallOptions) targets() []hookTarget {
 	if o.Antigravity {
 		targets = append(targets, hookTarget{Antigravity, "Antigravity", filepath.Join(o.GeminiDir, "hooks.json"), mergeAntigravity})
 	}
-	if o.ZCode {
-		targets = append(targets, hookTarget{ZCode, "ZCode", o.ZCodeConfig, mergeZCode})
+	if o.Claude {
+		targets = append(targets, hookTarget{Claude, "Claude Code", filepath.Join(o.ClaudeDir, "settings.json"), mergeClaude})
 	}
 	return targets
 }
@@ -64,8 +70,8 @@ func Uninstall(options InstallOptions, output io.Writer) error {
 }
 
 func (o InstallOptions) manageHooks(output io.Writer, remove bool) error {
-	if !o.Codex && !o.Antigravity && !o.ZCode {
-		return fmt.Errorf("请指定 codex、antigravity、zcode 或 --all")
+	if !o.Codex && !o.Antigravity && !o.Claude {
+		return fmt.Errorf("请指定 codex、antigravity、claude 或 --all")
 	}
 	if err := o.resolveDirs(); err != nil {
 		return err
@@ -85,7 +91,7 @@ func (o InstallOptions) manageHooks(output io.Writer, remove bool) error {
 	var results []hookResult
 	for _, target := range o.targets() {
 		endpoint := socket
-		if target.harness == ZCode && o.SocketPath == "" {
+		if target.harness == Claude && o.SocketPath == "" {
 			endpoint = omitDefaultHookSocket(runtime.GOOS, socket)
 		}
 		result, err := target.apply(runtime.GOOS, binary, endpoint, remove, o.EnableCodexFeature)
@@ -94,10 +100,6 @@ func (o InstallOptions) manageHooks(output io.Writer, remove bool) error {
 		}
 		if o.JSON {
 			results = append(results, result)
-		} else if result.Commands != nil {
-			if err := printZCodeCommands(output, result.Commands); err != nil {
-				return err
-			}
 		} else if _, err := fmt.Fprintln(output, result.Message); err != nil {
 			return err
 		}
@@ -110,15 +112,6 @@ func (o InstallOptions) manageHooks(output io.Writer, remove bool) error {
 
 func (target hookTarget) apply(goos, binary, socket string, remove, enableFeature bool) (hookResult, error) {
 	result := hookResult{Harness: target.harness, Path: target.path}
-	if target.harness == ZCode && target.path == "" {
-		if remove {
-			result.Message = "未指定 --zcode-config，未修改文件。请在 ZCode Desktop 的 Settings → Hooks 中移除托管命令。"
-			return result, nil
-		}
-		commands, err := zcodeCommands(goos, binary, socket)
-		result.Commands = commands
-		return result, err
-	}
 	changed, err := editHooks(target.path, func(root map[string]json.RawMessage) (bool, error) {
 		if remove {
 			managed, err := scanManagedHooks(root, target.harness, true)

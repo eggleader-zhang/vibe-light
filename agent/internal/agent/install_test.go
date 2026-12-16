@@ -45,7 +45,7 @@ func TestWindowsHookCommand(t *testing.T) {
 		socket  = `D:/工作区/副本_1/daemon.addr`
 		wrapped = `cmd.exe /d /c "` + spaced + `"`
 	)
-	for _, harness := range []string{Codex, Antigravity, ZCode} {
+	for _, harness := range []string{Codex, Antigravity, Claude} {
 		t.Run(harness, func(t *testing.T) {
 			args := " hook --harness " + harness + " --event SessionStart"
 			for _, test := range []struct{ binary, socket, want string }{
@@ -86,15 +86,15 @@ func TestManagedHookFlagOrder(t *testing.T) {
 		{`"C:\vibe-agent.exe"`, `"C:\daemon.addr"`},
 		{`'/opt/vibe-agent'`, `'/tmp/custom.sock'`},
 	} {
-		command := test.program + " hook --harness zcode --event Stop"
+		command := test.program + " hook --harness claude --event Stop"
 		socket := " --socket " + test.socket
 		for _, suffix := range []string{managedHookFlag, managedHookFlag + socket, socket + managedHookFlag} {
-			if !isManagedHookCommand(command+suffix, ZCode, stop) {
+			if !isManagedHookCommand(command+suffix, Claude, stop) {
 				t.Errorf("未识别托管命令 %q", command+suffix)
 			}
 		}
 		for _, suffix := range []string{socket, managedHookFlag + socket + managedHookFlag, socket + managedHookFlag + " && user-command"} {
-			if isManagedHookCommand(command+suffix, ZCode, stop) {
+			if isManagedHookCommand(command+suffix, Claude, stop) {
 				t.Errorf("误识别用户命令 %q", command+suffix)
 			}
 		}
@@ -114,7 +114,7 @@ func TestHookMergeForOS(t *testing.T) {
 				harness, key string
 				merge        func(map[string]json.RawMessage, string, string, string) error
 			}{
-				{Codex, "hooks", mergeCodex}, {Antigravity, "vibe-coding-light", mergeAntigravity}, {ZCode, "hooks", mergeZCode},
+				{Codex, "hooks", mergeCodex}, {Antigravity, "vibe-coding-light", mergeAntigravity}, {Claude, "hooks", mergeClaude},
 			} {
 				t.Run(test.harness, func(t *testing.T) {
 					path := filepath.Join(t.TempDir(), "hooks.json")
@@ -148,7 +148,7 @@ func TestHookMergeForOS(t *testing.T) {
 						!strings.Contains(string(events["CustomEvent"]), "keep-me") || root["用户分组"] == nil {
 						t.Fatalf("更新未保留用户 Hook 或产生重复条目：%s", next)
 					}
-					if test.harness == ZCode {
+					if test.harness == Claude {
 						defaultSocket := install(updated, "")
 						if strings.Contains(defaultSocket, "--socket") || install(updated, "") != defaultSocket {
 							t.Fatalf("省略默认端点后仍有旧命令或重复条目：%s", defaultSocket)

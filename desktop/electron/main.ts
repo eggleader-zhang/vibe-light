@@ -34,14 +34,6 @@ function bindActions(win: BrowserWindow, runtime: Controller, url: string) {
     setPaused: paused => runtime.setPaused(toggleValue(paused)),
     setAutostart: enabled => runtime.setAutostart(toggleValue(enabled)),
     setHarness: (harness, enabled) => runtime.setHarness(harness, toggleValue(enabled)),
-    pickZcodeFile: async () => {
-      const result = await dialog.showOpenDialog(win, { title: '选择 ZCode 配置文件', buttonLabel: '选择文件',
-        properties: ['openFile'], filters: [{ name: 'JSON 配置文件', extensions: ['json'] }] })
-      return result.canceled ? null : result.filePaths[0] ?? null
-    },
-    useZcodeFile: file => runtime.useZcodeFile(file),
-    setZcodeEvent: (event, checked) => runtime.setZcodeEvent(event, toggleValue(checked)),
-    copyCommand: async event => { clipboard.writeText(runtime.command(event)) },
     checkUpdate: () => runtime.checkUpdate(),
     downloadUpdate: () => runtime.downloadUpdate(),
     installUpdate: () => runtime.installUpdate(),

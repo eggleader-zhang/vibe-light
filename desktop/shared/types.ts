@@ -1,6 +1,6 @@
 export type AgentState = 'waiting_input' | 'running' | 'idle' | 'offline'
 export type TrayKey = 'yellow' | 'red' | 'green' | 'gray'
-export type ManagedHarness = 'codex' | 'antigravity' | 'zcode'
+export type ManagedHarness = 'codex' | 'antigravity' | 'claude'
 export type HookTarget = ManagedHarness | '--all'
 export type Harness = ManagedHarness | 'dsh'
 
@@ -61,13 +61,12 @@ export interface ConnectionResult {
   latencyMs: number
   error: string
 }
-export interface HookCommand { event: string; command: string }
 export interface HookInspection { hooksInstalled: boolean; pathMismatch: boolean }
 export interface HarnessInspection {
   codex: HookInspection & { detected: boolean; hooksPath: string; configPath: string; featureHooksEnabled: boolean }
   antigravity: HookInspection & { detected: boolean; hooksPath: string }
   dsh: { detected: boolean; enabled: boolean; sessionsDir: string }
-  zcode: HookInspection & { configPath: string; commands: HookCommand[] }
+  claude: HookInspection & { detected: boolean; hooksPath: string }
 }
 export interface Inspection extends ConfigSummary {
   configExists: boolean
@@ -84,11 +83,10 @@ export interface HooksResult {
     path: string
     changed: boolean
     featureHooksEnabled?: boolean
-    commands?: HookCommand[]
     message?: string
   }[]
 }
-export interface HookOptions { enableCodexFeature?: boolean; zcodeConfigPath?: string }
+export interface HookOptions { enableCodexFeature?: boolean }
 
 export interface UpdateSettingsInput {
   updateSource: 'github' | 'mirror'
@@ -119,8 +117,6 @@ export interface UpdateState {
   checkedAt: number
 }
 export interface Preferences extends UpdateSettingsInput {
-  zcodeConfigPath: string
-  zcodeCheckedEvents: string[]
   paused: boolean
   onboardingCompleted: boolean
 }
@@ -130,7 +126,6 @@ export interface SetupInput {
   deviceId: string
   deviceName: string
   dshSessionsDir: string
-  zcodeConfigPath: string
 }
 export interface SetupProgress {
   step: 0 | 1 | 2
@@ -160,10 +155,6 @@ export interface DesktopAPI {
   setPaused(paused: boolean): Promise<void>
   setAutostart(enabled: boolean): Promise<void>
   setHarness(harness: Harness, enabled: boolean): Promise<void>
-  pickZcodeFile(): Promise<string | null>
-  useZcodeFile(path: string): Promise<void>
-  setZcodeEvent(event: string, checked: boolean): Promise<void>
-  copyCommand(event: string): Promise<void>
   checkUpdate(): Promise<void>
   downloadUpdate(): Promise<void>
   installUpdate(): Promise<void>

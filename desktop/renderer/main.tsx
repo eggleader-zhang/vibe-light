@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import type { DesktopSnapshot } from '../shared/types.ts'
 import { Settings } from './Settings.tsx'
 import { Panel } from './Panel.tsx'
-import { LogsDrawer, ZcodeDrawer } from './Drawers.tsx'
+import { LogsDrawer } from './Drawers.tsx'
 import { Brand, IconButton } from './ui.tsx'
 import type { RunAction } from './ui.tsx'
 import './style.css'
@@ -11,7 +11,7 @@ import './style.css'
 function App() {
   const [state, setState] = useState<DesktopSnapshot | null>(null)
   const [view, setView] = useState<'settings' | 'panel' | null>(null)
-  const [sheet, setSheet] = useState<'logs' | 'zcode' | null>(null)
+  const [logsOpen, setLogsOpen] = useState(false)
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const [bootError, setBootError] = useState('')
   const dismiss = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -42,11 +42,10 @@ function App() {
     </header>
     {!state ? <p className="loading" role="status">{bootError || '正在读取本机状态…'}</p>
       : view === 'settings' ? <Settings state={state} onDone={() => setView('panel')} run={run} />
-      : <Panel state={state} run={run} settings={() => setView('settings')} openLogs={() => setSheet('logs')} openZcode={() => setSheet('zcode')} />}
+      : <Panel state={state} run={run} settings={() => setView('settings')} openLogs={() => setLogsOpen(true)} />}
     {notice && <div role={notice.error ? 'alert' : 'status'} className={'notice ' + (notice.error ? 'warning' : '')}>
       <span>{notice.text}</span><IconButton icon="close" label="关闭提示" onClick={() => setNotice(null)} /></div>}
-    {sheet === 'logs' && <LogsDrawer close={() => setSheet(null)} />}
-    {sheet === 'zcode' && state && <ZcodeDrawer state={state} close={() => setSheet(null)} />}
+    {logsOpen && <LogsDrawer close={() => setLogsOpen(false)} />}
   </div>
 }
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)

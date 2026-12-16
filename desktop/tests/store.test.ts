@@ -5,17 +5,17 @@ import { test } from 'node:test'
 import { LogBuffer } from '../electron/logs.ts'
 import { PreferenceStore } from '../electron/store.ts'
 
-test('偏好写入仅保留允许字段，重新打开可恢复暂停状态和已勾选事件', t => {
+test('旧偏好中的废弃字段会被忽略，重新保存后仅保留允许字段', t => {
   const work = join(process.cwd(), '.work')
   mkdirSync(work, { recursive: true })
   const directory = mkdtempSync(join(work, 'prefs-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const file = join(directory, 'ui-prefs.json')
-  writeFileSync(file, JSON.stringify({ token: 'fixture-secret', paused: true, zcodeCheckedEvents: ['Stop', 9, 'Stop'] }))
+  writeFileSync(file, JSON.stringify({ token: 'fixture-secret', paused: true, legacyRemovedKey: ['Stop', 9], unknownFlag: true }))
   const store = new PreferenceStore(directory, assert.fail)
-  assert.deepEqual(store.value.zcodeCheckedEvents, ['Stop'])
-  store.update({ zcodeConfigPath: '/config.json', onboardingCompleted: true })
-  assert.ok(!readFileSync(file, 'utf8').includes('token'))
+  assert.ok(!('legacyRemovedKey' in store.value) && !('unknownFlag' in store.value))
+  store.update({ onboardingCompleted: true })
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /token|legacyRemovedKey|unknownFlag/)
   assert.deepEqual(new PreferenceStore(directory, assert.fail).value, store.value)
   assert.equal(store.value.paused, true)
 })

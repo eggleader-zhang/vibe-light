@@ -12,7 +12,7 @@ export function Settings({ state, onDone, run }: { state: DesktopSnapshot; onDon
   const info = state.inspection
   const [form, setForm] = useState<SetupInput>(() => ({
     relayUrl: info?.relayUrl ?? '', token: '', deviceName: info?.deviceName || info?.defaultDeviceName || state.hostname,
-    deviceId: info?.deviceId ?? '', dshSessionsDir: info?.dshSessionsDir ?? '', zcodeConfigPath: state.prefs.zcodeConfigPath,
+    deviceId: info?.deviceId ?? '', dshSessionsDir: info?.dshSessionsDir ?? '',
   }))
   const [showToken, setShowToken] = useState(false)
   const [advanced, setAdvanced] = useState(false)
@@ -71,13 +71,6 @@ export function Settings({ state, onDone, run }: { state: DesktopSnapshot; onDon
             <label htmlFor="sessions">DeepSeek 会话目录</label>
             <div className="field"><input id="sessions" className="mono" value={form.dshSessionsDir}
               placeholder="留空自动检测，输入 off 关闭" onChange={e => change('dshSessionsDir', e.target.value)} /></div>
-            <label htmlFor="zcode-path">ZCode 配置文件</label>
-            <div className="field"><input id="zcode-path" className="mono" value={form.zcodeConfigPath}
-              placeholder="可选，JSON 文件的绝对路径" onChange={e => change('zcodeConfigPath', e.target.value)} />
-              <IconButton icon="folder" label="选择 ZCode 配置文件" onClick={() => void run(async () => {
-                const path = await window.vibeDesktop.pickZcodeFile()
-                if (path) change('zcodeConfigPath', path)
-              })} /></div>
           </div>}
         </fieldset>
       </form>
