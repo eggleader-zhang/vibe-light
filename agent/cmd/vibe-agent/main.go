@@ -58,7 +58,9 @@ func run(args []string, input io.Reader, output, stderr io.Writer) error {
 	case "print-hooks":
 		return runPrintHooks(args, *configPath, output, stderr)
 	case "status":
-		return runStatus(args, *configPath, output, stderr)
+		return runStatus(command, args, *configPath, output, stderr, agent.QueryStatus, agent.WriteStatusTable)
+	case "antigravity-sync":
+		return runStatus(command, args, *configPath, output, stderr, agent.RefreshAntigravity, agent.WriteAntigravityStatus)
 	case "launchd-plist":
 		return runPlist(args, *configPath, output, stderr)
 	case "version":
@@ -130,6 +132,8 @@ func loadDaemonConfig(args []string, configPath string, stderr io.Writer) (agent
 	set.String("device-name", "", "设备显示名称")
 	set.String("socket", "", "本机端点路径")
 	set.String("dsh-sessions-dir", "", "DeepSeek Harness 会话目录，填 off 关闭监听")
+	set.String("agy-bin", "", "Antigravity CLI 可执行文件路径")
+	set.String("agy-proxy-url", "", "仅供 agy 子进程使用的代理地址")
 	if err := parseFlags(set, args); err != nil {
 		return agent.Config{}, err
 	}
@@ -144,6 +148,8 @@ func loadDaemonConfig(args []string, configPath string, stderr io.Writer) (agent
 		"device-name":      &config.DeviceName,
 		"socket":           &config.SocketPath,
 		"dsh-sessions-dir": &config.DSHSessionsDir,
+		"agy-bin":          &config.AgyBinPath,
+		"agy-proxy-url":    &config.AgyProxyURL,
 	}
 	set.Visit(func(entry *flag.Flag) {
 		if destination := destinations[entry.Name]; destination != nil {
@@ -272,8 +278,9 @@ func runPrintHooks(args []string, configPath string, output, stderr io.Writer) e
 	return agent.WriteHooks(output, options)
 }
 
-func runStatus(args []string, configPath string, output, stderr io.Writer) error {
-	set := flags("status", stderr)
+func runStatus[T any](command string, args []string, configPath string, output, stderr io.Writer,
+	query func(context.Context, string) (T, error), write func(io.Writer, T) error) error {
+	set := flags(command, stderr)
 	set.StringVar(&configPath, "config", configPath, "代理配置文件路径")
 	socket := set.String("socket", "", "本机端点路径")
 	asJSON := set.Bool("json", false, "输出 JSON")
@@ -284,14 +291,14 @@ func runStatus(args []string, configPath string, output, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
-	status, err := agent.QueryStatus(context.Background(), path)
+	status, err := query(context.Background(), path)
 	if err != nil {
 		return err
 	}
 	if *asJSON {
 		return json.NewEncoder(output).Encode(status)
 	}
-	return agent.WriteStatusTable(output, status)
+	return write(output, status)
 }
 
 func runPlist(args []string, configPath string, output, stderr io.Writer) error {
@@ -338,6 +345,7 @@ func usage(output io.Writer) {
   inspect        检查代理配置、本机端点和 Harness 安装状态
   print-hooks    输出 codex、antigravity 或 claude 的 Hook 配置
   status         查询本机代理状态
+  antigravity-sync [--json] [--socket 路径]  立即同步 Antigravity 余量
   launchd-plist  输出 macOS LaunchAgent 配置
   version        输出版本号，也可使用 --version 或 -version`)
 }

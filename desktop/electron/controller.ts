@@ -2,7 +2,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { normalizeRelayUrl, redactLog } from '../shared/helpers.ts'
 import { isSafeReleaseUrl, normalizeMirrorUrl } from '../shared/update.ts'
-import type { DesktopSnapshot, Harness, Inspection, SetupInput, SetupProgress, UpdateSettingsInput } from '../shared/types.ts'
+import type { ConfigPayload, DesktopSnapshot, Harness, Inspection, SetupInput, SetupProgress, UpdateSettingsInput } from '../shared/types.ts'
 import { LogBuffer } from './logs.ts'
 import { managedHarnesses, Sidecar } from './sidecar.ts'
 import { PreferenceStore } from './store.ts'
@@ -30,6 +30,34 @@ interface LoginItems {
 
 export function errorText(error: unknown) {
   return redactLog(error instanceof Error ? error.message : String(error))
+}
+
+function antigravityConfig(input: SetupInput, before: Inspection): ConfigPayload {
+  const { antigravityUsageEnabled, agyBinPath, agyProxyUrl } = input
+  const patch: ConfigPayload = {}
+  if (antigravityUsageEnabled !== undefined) {
+    if (typeof antigravityUsageEnabled !== 'boolean') throw new Error('余量同步开关状态无效。')
+    patch.antigravityUsageEnabled = antigravityUsageEnabled
+  }
+  if (agyBinPath !== undefined) {
+    if (typeof agyBinPath !== 'string' || /[\0\r\n]/.test(agyBinPath)) throw new Error('agy 可执行路径无效。')
+    patch.agyBinPath = agyBinPath.trim()
+  }
+  if (agyProxyUrl !== undefined) {
+    if (typeof agyProxyUrl !== 'string') throw new Error('agy 专用代理地址无效。')
+    const proxy = agyProxyUrl.trim()
+    // 摘要会用 ***@ 或 [已脱敏] 隐藏凭据，也会省略路径和查询串。原样回传时保留磁盘原文。
+    if (proxy && proxy === before.agyProxyUrl) return patch
+    if (proxy.includes('[已脱敏]') || proxy.includes('://***@')) {
+      throw new Error('修改 agy 专用代理时，请重新输入完整地址和凭据。')
+    }
+    if (proxy && (!/^[a-z][\w+.-]*:\/\/[^/?#]/i.test(proxy) || /[\s\\\0]/.test(proxy) ||
+      !URL.canParse(proxy) || !new URL(proxy).hostname)) {
+      throw new Error('请填写包含协议和主机名的 agy 专用代理地址。')
+    }
+    patch.agyProxyUrl = proxy
+  }
+  return patch
 }
 
 export class Controller {
@@ -181,6 +209,7 @@ export class Controller {
           .every(key => typeof input[key as keyof SetupInput] === 'string')) throw new Error('连接配置格式无效。')
         const relayUrl = normalizeRelayUrl(input.relayUrl)
         const before = this.state.inspection ?? await this.agent.synchronize()
+        const usage = antigravityConfig(input, before)
         const deviceName = input.deviceName.trim()
         if (!deviceName) throw new Error('请填写设备名称。')
         const token = input.token.trim()
@@ -189,7 +218,7 @@ export class Controller {
         const probe = await this.agent.testConnection(connection)
         if (!probe.ok) throw new Error(redactLog(probe.error || '公网连通性验证失败。', token))
         progress(0, '连接成功，正在保存配置')
-        const { ok: _ok, ...saved } = await this.agent.saveConfig({ ...connection, dshSessionsDir: input.dshSessionsDir.trim() })
+        const { ok: _ok, ...saved } = await this.agent.saveConfig({ ...connection, dshSessionsDir: input.dshSessionsDir.trim(), ...usage })
         this.state.inspection = { ...before, ...saved, configExists: true }
         restoreReporting = this.agent.managing
         if (restoreReporting) {
@@ -225,7 +254,8 @@ export class Controller {
         this.state.progress = { step: 2, phase: loginError ? 'failed' : 'complete', message: loginError || '配置完成' }
         this.log('连接与自动适配已完成。')
       } catch (error) {
-        const message = redactLog(errorText(error), typeof input?.token === 'string' ? input.token.trim() : undefined)
+        const message = redactLog(errorText(error), typeof input?.token === 'string' ? input.token.trim() : undefined,
+          typeof input?.agyProxyUrl === 'string' ? input.agyProxyUrl : undefined)
         this.state.progress = { step: this.state.progress?.step ?? 0, phase: 'failed', message }
         // 重新配置的局部失败不应让原先托管的设备永久停报。
         if (restoreReporting && !this.closing && !this.agent.managing) {
@@ -296,6 +326,42 @@ export class Controller {
         }
       }
       this.log((enabled ? '已开启 ' : '已关闭 ') + harness + ' 适配。')
+    })
+  }
+
+  setAntigravityUsage(enabled: boolean) {
+    return this.operation(async () => {
+      await this.agent.saveConfig({ antigravityUsageEnabled: enabled })
+      const inspection = await this.agent.inspect()
+      this.state.inspection = inspection
+      if (this.store.value.paused || !inspection.daemonRunning) {
+        this.state.status = null
+      } else if (this.agent.managing) {
+        await this.agent.pause()
+        this.state.status = null
+        await this.agent.resume()
+        this.state.status = await this.agent.waitReady()
+      } else {
+        this.state.status = await this.agent.getStatus()
+      }
+      this.state.statusError = this.state.status?.lastError ?? ''
+      this.log((enabled ? '已开启' : '已关闭') + ' Antigravity 余量同步。')
+    })
+  }
+
+  syncAntigravityUsage() {
+    return this.operation(async () => {
+      if (!this.configured) throw new Error('请先完成连接设置。')
+      if (this.store.value.paused) throw new Error('已暂停上报，请先恢复上报。')
+      // 托管进程退出时会清空快照。独立进程可能已退出，需现场确认。
+      if (!this.agent.managing || !this.state.status) {
+        this.state.inspection = await this.agent.inspect()
+        if (!this.state.inspection.daemonRunning) throw new Error('后台代理未运行，请先重新检测。')
+      }
+      const antigravity = await this.agent.syncAntigravityUsage()
+      const status = this.state.status ?? await this.agent.getStatus()
+      this.state.status = { ...status, antigravity }
+      this.state.statusError = status.lastError
     })
   }
 

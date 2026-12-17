@@ -27,16 +27,37 @@ export interface DeviceSnapshot extends DeviceSummary {
   serverTime: number
   agents: Agent[]
 }
+export interface AntigravityStatus {
+  enabled: boolean
+  cliInstalled: boolean
+  cliPath: string
+  cliVersion: string
+  versionSupported: boolean
+  authStatus: '' | 'signed_in' | 'signed_out' | 'error'
+  accountEmail: string
+  matched: boolean
+  accountId: string
+  lastSuccessAt: number
+  lastAttemptAt: number
+  lastError: string
+  nextSyncAt: number
+}
 export interface StatusSnapshot extends DeviceSnapshot {
   lastReportAt: number
   connected: boolean
   lastLatencyMs: number
   lastError: string
   relayUrl: string
+  antigravity?: AntigravityStatus
 }
 
+interface AntigravityConfig {
+  antigravityUsageEnabled?: boolean
+  agyBinPath?: string
+  agyProxyUrl?: string
+}
 // Go 使用缺省字段做增量合并，尤其要区分省略 token 和显式传入空字符串。
-export interface ConfigPayload {
+export interface ConfigPayload extends AntigravityConfig {
   relayUrl?: string
   token?: string
   deviceId?: string
@@ -44,7 +65,7 @@ export interface ConfigPayload {
   socketPath?: string
   dshSessionsDir?: string
 }
-export interface ConfigSummary {
+export interface ConfigSummary extends AntigravityConfig {
   configPath: string
   relayUrl: string
   hasToken: boolean
@@ -64,7 +85,15 @@ export interface ConnectionResult {
 export interface HookInspection { hooksInstalled: boolean; pathMismatch: boolean }
 export interface HarnessInspection {
   codex: HookInspection & { detected: boolean; hooksPath: string; configPath: string; featureHooksEnabled: boolean }
-  antigravity: HookInspection & { detected: boolean; hooksPath: string }
+  antigravity: HookInspection & {
+    detected: boolean
+    hooksPath: string
+    cliInstalled?: boolean
+    cliPath?: string
+    cliVersion?: string
+    usageEnabled?: boolean
+    usageSupported?: boolean
+  }
   dsh: { detected: boolean; enabled: boolean; sessionsDir: string }
   claude: HookInspection & { detected: boolean; hooksPath: string }
 }
@@ -120,7 +149,7 @@ export interface Preferences extends UpdateSettingsInput {
   paused: boolean
   onboardingCompleted: boolean
 }
-export interface SetupInput {
+export interface SetupInput extends AntigravityConfig {
   relayUrl: string
   token: string
   deviceId: string
@@ -155,6 +184,9 @@ export interface DesktopAPI {
   setPaused(paused: boolean): Promise<void>
   setAutostart(enabled: boolean): Promise<void>
   setHarness(harness: Harness, enabled: boolean): Promise<void>
+  setAntigravityUsage(enabled: boolean): Promise<void>
+  syncAntigravityUsage(): Promise<void>
+  copyAgyLoginCommand(): Promise<void>
   checkUpdate(): Promise<void>
   downloadUpdate(): Promise<void>
   installUpdate(): Promise<void>

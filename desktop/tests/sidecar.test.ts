@@ -42,14 +42,21 @@ if (command === 'daemon') {
   } else if (command === 'test-connection') {
     console.log(JSON.stringify({ok:false,error:'测试拒绝',statusCode:403,latencyMs:6,normalizedRelayUrl:data.relayUrl,endpoint:''}))
   } else if (command === 'config-save' && data.deviceName === '失败') {
-    console.log('{"ok":false,"error":"写入失败"}')
+    console.log(JSON.stringify({ok:false,error:'写入失败 ' + data.agyProxyUrl}))
     console.error('token=' + data.token)
+    if (data.agyProxyUrl) {
+      const proxy = new URL(data.agyProxyUrl)
+      console.error(proxy.username + ':' + proxy.password + ' ' + decodeURIComponent(proxy.password))
+    }
     process.exitCode = 1
   } else if (command === 'config-save') {
     console.log(JSON.stringify({ok:true,hasToken:!!data.token,deviceName:data.deviceName,dshSessionsDir:data.dshSessionsDir}))
+  } else if (command === 'antigravity-sync') {
+    console.log(JSON.stringify({enabled:true,cliInstalled:true,cliVersion:'1.5.22',versionSupported:true,
+      authStatus:'signed_out',matched:false,lastSuccessAt:1,lastAttemptAt:1,nextSyncAt:601}))
   } else if (command === 'status') {
     if (fs.existsSync(${JSON.stringify(timeoutFlag)})) setInterval(() => {}, 1000)
-    else console.log('{"connected":true,"state":"idle"}')
+    else console.log(JSON.stringify({connected:true,state:'idle',antigravity:{lastError:'连接 socks5://private:secret@proxy 失败'}}))
   }
 }
 `
@@ -71,8 +78,22 @@ if (command === 'daemon') {
   const secret = 'local-token-fixture'
   assert.equal((await agent.testConnection({ relayUrl: 'https://relay.test', token: secret })).ok, false)
   assert.equal((await agent.saveConfig({ token: secret, deviceName: '测试机' })).hasToken, true)
-  await assert.rejects(agent.saveConfig({ deviceName: '失败', token: secret }), (e: Error) => e.message.includes('写入失败') && !e.message.includes(secret))
+  const agyProxyUrl = 'https://proxy-fixture:p%40ss-fixture@proxy.test:8080'
+  await assert.rejects(agent.saveConfig({ deviceName: '失败', token: secret, agyProxyUrl }), (e: Error) => {
+    assert.match(e.message, /写入失败/)
+    assert.doesNotMatch(e.message, /local-token-fixture|proxy-fixture|ss-fixture|proxy\.test/)
+    return true
+  })
+  const timeout = t.mock.method(globalThis, 'setTimeout')
+  const usage = await agent.syncAntigravityUsage()
+  assert.equal(usage.authStatus, 'signed_out')
+  assert.equal(usage.accountEmail, '')
+  assert.equal(usage.lastError, '')
+  assert.deepEqual((await listCalls()).at(-1), ['antigravity-sync', '--json'])
+  assert.equal((await agent.getStatus()).antigravity?.lastError, '连接 socks5://***@proxy 失败')
   await agent.inspect()
+  assert.deepEqual(timeout.mock.calls.map(call => call.arguments[1]), [26000, 3500, 12000])
+  timeout.mock.restore()
   await agent.installHarness('codex', { enableCodexFeature: true })
   await agent.uninstallHarness('claude')
   await agent.uninstallHarness('--all')
@@ -83,7 +104,7 @@ if (command === 'daemon') {
     ['uninstall', 'claude', '--json'],
     ['uninstall', '--all', '--json'],
   ])
-  assert.doesNotMatch(JSON.stringify(argumentsUsed), /local-token-fixture/)
+  assert.doesNotMatch(JSON.stringify(argumentsUsed), /local-token-fixture|proxy-fixture|ss-fixture/)
   await agent.resume()
   assert.equal((await agent.waitReady()).connected, true)
   await writeFile(source, fixture + '\n')

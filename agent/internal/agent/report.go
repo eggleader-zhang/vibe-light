@@ -89,8 +89,12 @@ func TestConnection(ctx context.Context, configPath string, input io.Reader) Con
 	return result
 }
 
-// 不转发响应正文、重定向地址或底层网络错误原文，避免中转服务回显令牌。
 func putReport(ctx context.Context, client *http.Client, endpoint, token string, report model.Report) (int, int64, error) {
+	return putJSONReport(ctx, client, endpoint, token, report, nil)
+}
+
+// 只解码成功响应，不转发错误正文、重定向地址或底层网络错误原文，避免中转服务回显令牌。
+func putJSONReport(ctx context.Context, client *http.Client, endpoint, token string, report, result any) (int, int64, error) {
 	data, err := json.Marshal(report)
 	if err != nil {
 		return 0, 0, fmt.Errorf("无法编码设备上报数据")
@@ -108,8 +112,16 @@ func putReport(ctx context.Context, client *http.Client, endpoint, token string,
 		return 0, latency, reportNetworkError(err)
 	}
 	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	code := response.StatusCode
+	if result != nil && code >= 200 && code < 300 {
+		const limit = 64 << 10
+		body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+		if err != nil || len(body) > limit || len(body) != 0 && json.Unmarshal(body, result) != nil {
+			return code, latency, fmt.Errorf("中转服务的上报响应无效")
+		}
+		return code, latency, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	var hint string
 	switch {
 	case code >= 200 && code < 300:

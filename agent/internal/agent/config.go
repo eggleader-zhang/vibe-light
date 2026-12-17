@@ -21,23 +21,29 @@ import (
 const DefaultSocket = "/tmp/vibe-agent.sock"
 
 type Config struct {
-	RelayURL       string `json:"relayUrl"`
-	Token          string `json:"token"`
-	DeviceID       string `json:"deviceId"`
-	DeviceName     string `json:"deviceName"`
-	SocketPath     string `json:"socketPath"`
-	DSHSessionsDir string `json:"dshSessionsDir"`
+	RelayURL                string `json:"relayUrl"`
+	Token                   string `json:"token"`
+	DeviceID                string `json:"deviceId"`
+	DeviceName              string `json:"deviceName"`
+	SocketPath              string `json:"socketPath"`
+	DSHSessionsDir          string `json:"dshSessionsDir"`
+	AntigravityUsageEnabled *bool  `json:"antigravityUsageEnabled,omitempty"`
+	AgyBinPath              string `json:"agyBinPath,omitempty"`
+	AgyProxyURL             string `json:"agyProxyUrl,omitempty"`
 }
 
 // ConfigSummary 只列出可对外展示的配置，避免将含有令牌的 Config 直接输出。
 type ConfigSummary struct {
-	ConfigPath     string `json:"configPath"`
-	RelayURL       string `json:"relayUrl"`
-	HasToken       bool   `json:"hasToken"`
-	DeviceID       string `json:"deviceId"`
-	DeviceName     string `json:"deviceName"`
-	SocketPath     string `json:"socketPath"`
-	DSHSessionsDir string `json:"dshSessionsDir"`
+	ConfigPath              string `json:"configPath"`
+	RelayURL                string `json:"relayUrl"`
+	HasToken                bool   `json:"hasToken"`
+	DeviceID                string `json:"deviceId"`
+	DeviceName              string `json:"deviceName"`
+	SocketPath              string `json:"socketPath"`
+	DSHSessionsDir          string `json:"dshSessionsDir"`
+	AntigravityUsageEnabled *bool  `json:"antigravityUsageEnabled,omitempty"`
+	AgyBinPath              string `json:"agyBinPath,omitempty"`
+	AgyProxyURL             string `json:"agyProxyUrl,omitempty"`
 }
 
 func (c Config) summary(path string) ConfigSummary {
@@ -45,12 +51,63 @@ func (c Config) summary(path string) ConfigSummary {
 		ConfigPath: c.publicText(path), RelayURL: c.publicText(c.RelayURL), HasToken: strings.TrimSpace(c.Token) != "",
 		DeviceID: c.publicText(c.DeviceID), DeviceName: c.publicText(c.DeviceName),
 		SocketPath: c.publicText(c.SocketPath), DSHSessionsDir: c.publicText(c.DSHSessionsDir),
+		AntigravityUsageEnabled: c.AntigravityUsageEnabled,
+		AgyBinPath:              c.publicText(c.AgyBinPath),
+		AgyProxyURL:             c.publicText(strings.TrimSpace(c.AgyProxyURL)),
 	}
 }
 
-// 防止误粘贴到路径、设备名称或会话字段中的令牌被再次展示。
+// 代理摘要只展示协议和主机，解析失败时连同可能含有凭据的原文一起隐藏。
+func publicProxyURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" || u.User == nil && strings.Contains(raw, "@") {
+		return "[已脱敏]"
+	}
+	if u.User != nil {
+		return u.Scheme + "://***@" + u.Host
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// 错误提示也可能只包含凭据部分，或把转义的用户名和密码解码后展示。
+func redactProxy(value, proxy string) string {
+	if strings.Contains(value, proxy) {
+		value = strings.ReplaceAll(value, proxy, publicProxyURL(proxy))
+	}
+	at := strings.LastIndexByte(proxy, '@')
+	if at <= 0 {
+		return value
+	}
+	info := proxy[:at]
+	if _, rest, ok := strings.Cut(info, "://"); ok {
+		info = rest
+	}
+	_, password, ok := strings.Cut(info, ":")
+	if !ok || password == "" {
+		return value
+	}
+	value = strings.ReplaceAll(value, info, "***")
+	if decoded, err := url.PathUnescape(info); err == nil && decoded != info {
+		value = strings.ReplaceAll(value, decoded, "***")
+	}
+	if decoded, err := url.PathUnescape(password); err == nil && decoded != password {
+		value = redactToken(value, decoded)
+	}
+	return redactToken(value, password)
+}
+
+// 防止误粘贴到路径、设备名称或会话字段中的代理凭据和令牌被再次展示。
 func (c Config) publicText(value string) string {
-	token := strings.TrimSpace(c.Token)
+	if proxy := strings.TrimSpace(c.AgyProxyURL); proxy != "" && value != "" {
+		value = redactProxy(value, proxy)
+	}
+	if strings.Contains(value, "@") {
+		value = urlCredentials.ReplaceAllString(value, "${1}***@")
+	}
+	return redactToken(value, strings.TrimSpace(c.Token))
+}
+
+func redactToken(value, token string) string {
 	if token == "" || !strings.Contains(value, token) {
 		return value
 	}
@@ -66,6 +123,18 @@ func (c Config) publicText(value string) string {
 }
 
 var shortToken = regexp.MustCompile(`^[a-zA-Z0-9]{1,7}$`)
+var urlCredentials = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#\s]*@`)
+
+func (c Config) antigravityEnabled(installed bool) bool {
+	if c.AntigravityUsageEnabled != nil {
+		return *c.AntigravityUsageEnabled
+	}
+	return installed
+}
+
+func (c Config) antigravityDisabled() bool {
+	return c.AntigravityUsageEnabled != nil && !*c.AntigravityUsageEnabled
+}
 
 func DefaultConfig() Config {
 	name, _ := os.Hostname()
@@ -134,10 +203,24 @@ func loadConfig(path string, required bool, config Config, lookup func(string) (
 		"VIBE_DEVICE_NAME":      &config.DeviceName,
 		"VIBE_SOCKET_PATH":      &config.SocketPath,
 		"VIBE_DSH_SESSIONS_DIR": &config.DSHSessionsDir,
+		"VIBE_AGY_BIN_PATH":     &config.AgyBinPath,
+		"VIBE_AGY_PROXY_URL":    &config.AgyProxyURL,
 	}
 	for key, destination := range env {
 		if value, ok := lookup(key); ok {
 			*destination = value
+		}
+	}
+	if value, ok := lookup("VIBE_ANTIGRAVITY_USAGE_ENABLED"); ok {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "auto":
+			config.AntigravityUsageEnabled = nil
+		case "true", "1":
+			config.AntigravityUsageEnabled = new(true)
+		case "false", "0":
+			config.AntigravityUsageEnabled = new(false)
+		default:
+			return Config{}, fmt.Errorf("VIBE_ANTIGRAVITY_USAGE_ENABLED 必须为 true、false、1、0 或 auto")
 		}
 	}
 	return config, nil
@@ -230,6 +313,13 @@ func writeConfig(path string, cfg *Config, previous []byte) error {
 		var old, next map[string]json.RawMessage
 		if json.Unmarshal(previous, &old) != nil || json.Unmarshal(data, &next) != nil {
 			return fmt.Errorf("合并代理配置失败")
+		}
+		// 显式清空后这些字段会被省略，不能把磁盘上的旧值当作扩展字段保留。
+		for name := range old {
+			switch strings.ToLower(name) {
+			case "antigravityusageenabled", "agybinpath", "agyproxyurl":
+				delete(old, name)
+			}
 		}
 		for key, value := range next {
 			for name := range old {
@@ -326,7 +416,7 @@ func absoluteSocket(path string) (string, error) {
 	return filepath.Abs(path)
 }
 
-func (c Config) reportURL() (string, error) {
+func (c Config) reportBase() (string, error) {
 	base, err := NormalizeRelayURL(c.RelayURL)
 	if err != nil {
 		return "", err
@@ -334,5 +424,21 @@ func (c Config) reportURL() (string, error) {
 	if !model.ValidDeviceID(c.DeviceID) {
 		return "", fmt.Errorf("deviceId 必须是有效的 URL 路径段，长度最多 128 个字符")
 	}
+	return base, nil
+}
+
+func (c Config) reportURL() (string, error) {
+	base, err := c.reportBase()
+	if err != nil {
+		return "", err
+	}
 	return base + "/api/v1/devices/" + url.PathEscape(c.DeviceID) + "/report", nil
+}
+
+func (c Config) antigravityReportURL() (string, error) {
+	base, err := c.reportBase()
+	if err != nil {
+		return "", err
+	}
+	return base + "/api/v1/usage/antigravity/report", nil
 }

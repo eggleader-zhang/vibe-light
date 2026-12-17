@@ -143,3 +143,86 @@ func TestSaveConfigEmptyRelayAndEnvironmentPath(t *testing.T) {
 		t.Fatal("不应为代理的令牌配置创建额外备份")
 	}
 }
+
+func TestAntigravityReportURL(t *testing.T) {
+	cfg := Config{RelayURL: " https://relay.example/a%2Fb/API/V1/// ", DeviceID: "电脑 1"}
+	if endpoint, err := cfg.antigravityReportURL(); err != nil || endpoint != "https://relay.example/a%2Fb/api/v1/usage/antigravity/report" {
+		t.Fatalf("余量上报地址错误：%q，%v", endpoint, err)
+	}
+	for _, invalid := range []Config{
+		{RelayURL: cfg.RelayURL, DeviceID: "../bad"},
+		{RelayURL: "https://proxy-user:private@relay.example", DeviceID: "a"},
+	} {
+		if endpoint, err := invalid.antigravityReportURL(); err == nil || endpoint != "" || strings.Contains(err.Error(), "private") {
+			t.Error("余量地址未安全校验中转服务和设备标识")
+		}
+	}
+}
+
+func TestAntigravityConfigOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeTestFile(t, path, `{"antigravityUsageEnabled":false,"agyBinPath":"旧路径","agyProxyUrl":"http://old:password@host","future":42}`)
+	env := map[string]string{"VIBE_AGY_BIN_PATH": "新路径", "VIBE_AGY_PROXY_URL": "http://new:private@proxy:8080"}
+	lookup := func(key string) (string, bool) { v, ok := env[key]; return v, ok }
+	for _, tc := range []struct {
+		input string
+		want  *bool
+	}{
+		{"", new(false)}, {" tRue ", new(true)}, {"1", new(true)}, {" FAlsE ", new(false)}, {"0", new(false)}, {" AuTo\t", nil},
+	} {
+		if tc.input != "" {
+			env["VIBE_ANTIGRAVITY_USAGE_ENABLED"] = tc.input
+		}
+		cfg, err := loadConfig(path, true, Config{}, lookup)
+		got := cfg.AntigravityUsageEnabled
+		if err != nil || (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want ||
+			cfg.AgyBinPath != "新路径" || cfg.AgyProxyURL != env["VIBE_AGY_PROXY_URL"] {
+			t.Errorf("环境变量 %q 未正确覆盖文件配置", tc.input)
+		}
+	}
+	env["VIBE_ANTIGRAVITY_USAGE_ENABLED"] = "invalid-private"
+	if _, err := loadConfig(path, true, Config{}, lookup); err == nil || strings.Contains(err.Error(), "private") {
+		t.Error("无效开关未被安全拒绝")
+	}
+	summary, err := SaveConfigJSON(path, strings.NewReader(`{"deviceName":"新设备"}`))
+	if err != nil || summary.AntigravityUsageEnabled == nil || *summary.AntigravityUsageEnabled ||
+		summary.AgyBinPath != "旧路径" || summary.AgyProxyURL != "http://***@host" {
+		t.Fatal("增量保存没有保留余量配置或泄露了代理凭据")
+	}
+	if _, err := SaveConfigJSON(path, strings.NewReader(`{"antigravityUsageEnabled":null,"agyBinPath":"","agyProxyUrl":""}`)); err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	decodeFile(t, readTestFile(t, path), &fields)
+	if fields["antigravityUsageEnabled"] != nil || fields["agyBinPath"] != nil || fields["agyProxyUrl"] != nil || string(fields["future"]) != "42" {
+		t.Error("清空代理或恢复自动模式后仍有旧值，或误删了扩展字段")
+	}
+}
+
+func TestAgyProxyRedaction(t *testing.T) {
+	cfg := Config{AgyProxyURL: "https://proxy-user:p%40ssword@proxy:8888"}
+	for _, message := range []string{"错误 proxy-user:p%40ssword@proxy", "错误 proxy-user:p@ssword", "p@ssword", "p%40ssword"} {
+		if got := cfg.publicText(message); strings.Contains(got, "proxy-user") || strings.Contains(got, "ssword") {
+			t.Error("错误提示回显了代理凭据")
+		}
+	}
+	for _, tc := range []struct{ raw, want string }{
+		{"http://proxy:8080", "http://proxy:8080"},
+		{" http://private-user:private-pass@proxy:8080 ", "http://***@proxy:8080"},
+		{"socks5://private-user:p%40ss@[::1]:8888/", "socks5://***@[::1]:8888"},
+		{"https://private-user@proxy?token=private", "https://***@proxy"},
+		{"http://private-user:private%zz@invalid host", "[已脱敏]"},
+		{"private-user:private-pass@bad", "[已脱敏]"},
+		{"invalid private credentials", "[已脱敏]"},
+	} {
+		cfg := Config{AgyProxyURL: tc.raw, Token: "device-secret", DeviceName: tc.raw + " device-secret", AgyBinPath: "path " + tc.raw}
+		summary := cfg.summary(tc.raw)
+		data, err := json.Marshal(summary)
+		output := string(data) + cfg.publicText("错误 "+tc.raw+" device-secret") +
+			cfg.publicText("https://private-user:private-pass@another.example:8888")
+		if err != nil || summary.AgyProxyURL != tc.want || strings.Contains(output, "private") ||
+			strings.Contains(output, "p%40ss") || strings.Contains(output, cfg.Token) {
+			t.Error("代理摘要、路径或错误提示出现明文凭据或没有保留安全主机信息")
+		}
+	}
+}

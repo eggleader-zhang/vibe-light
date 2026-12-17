@@ -22,6 +22,7 @@ type daemon struct {
 	logger     *log.Logger
 	reschedule chan struct{}
 	reportWake chan struct{}
+	usage      *antigravityUsage
 
 	mu         sync.Mutex
 	sessions   sessionTable
@@ -52,6 +53,7 @@ func RunDaemon(ctx context.Context, config Config, logger *log.Logger) error {
 	defer listener.Close()
 	client := reportClient(5 * time.Second)
 	defer client.CloseIdleConnections()
+	d.usage = newAntigravityUsage(d.config, agyExec{proxyURL: d.config.AgyProxyURL})
 	d.logger.Printf("本机代理已监听 %s", d.config.publicText(socket))
 	return d.serve(ctx, listener, client)
 }
@@ -78,6 +80,9 @@ func (d *daemon) serve(ctx context.Context, listener *localListener, client *htt
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /events", d.receiveEvent)
 	mux.HandleFunc("GET /status", d.receiveStatus)
+	if d.usage != nil {
+		mux.HandleFunc("POST /antigravity/refresh", d.receiveAntigravityRefresh)
+	}
 	server := &http.Server{
 		Handler:           listener.handler(mux),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
@@ -97,6 +102,13 @@ func (d *daemon) serve(ctx context.Context, listener *localListener, client *htt
 		defer workers.Done()
 		d.runReports(ctx, client, reportHeartbeat)
 	}()
+	if d.usage != nil && !d.config.antigravityDisabled() {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			d.usage.run(ctx, client)
+		}()
+	}
 	if dir := d.config.dshSessionsDir(); dir != "" {
 		workers.Add(1)
 		go func() {
@@ -154,7 +166,28 @@ func (d *daemon) receiveEvent(w http.ResponseWriter, r *http.Request) {
 		wake(d.reportWake)
 	}
 	wake(d.reschedule)
+	if d.usage != nil && event.Harness == Antigravity && event.Name == stop {
+		d.usage.onStop(now)
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (d *daemon) receiveAntigravityRefresh(w http.ResponseWriter, r *http.Request) {
+	// 只有此请求需要等待 CLI 和中转服务，其他本机接口仍沿用两秒的写超时。
+	err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(25 * time.Second))
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		http.Error(w, "无法设置刷新超时", http.StatusInternalServerError)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
+	defer cancel()
+	status, err := d.usage.refresh(ctx)
+	if err != nil {
+		http.Error(w, "等待 Antigravity 余量同步超时或已取消", http.StatusGatewayTimeout)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 func (d *daemon) receiveDSH(update dshUpdate) {
@@ -185,6 +218,10 @@ func (d *daemon) receiveStatus(w http.ResponseWriter, r *http.Request) {
 		},
 		LastReportAt: last.successAt, Connected: last.connected, LastLatencyMs: last.latencyMs,
 		LastError: last.lastError, RelayURL: d.config.publicText(d.config.RelayURL),
+	}
+	if d.usage != nil {
+		snapshot := d.usage.snapshot()
+		status.Antigravity = &snapshot
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(status)

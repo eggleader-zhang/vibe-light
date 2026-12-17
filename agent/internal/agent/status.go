@@ -14,11 +14,28 @@ import (
 
 type StatusSnapshot struct {
 	model.DeviceSnapshot
-	LastReportAt  int64  `json:"lastReportAt"`
-	Connected     bool   `json:"connected"`
-	LastLatencyMs int64  `json:"lastLatencyMs"`
-	LastError     string `json:"lastError"`
-	RelayURL      string `json:"relayUrl"`
+	LastReportAt  int64              `json:"lastReportAt"`
+	Connected     bool               `json:"connected"`
+	LastLatencyMs int64              `json:"lastLatencyMs"`
+	LastError     string             `json:"lastError"`
+	RelayURL      string             `json:"relayUrl"`
+	Antigravity   *AntigravityStatus `json:"antigravity,omitempty"`
+}
+
+type AntigravityStatus struct {
+	Enabled          bool   `json:"enabled"`
+	CLIInstalled     bool   `json:"cliInstalled"`
+	CLIPath          string `json:"cliPath,omitempty"`
+	CLIVersion       string `json:"cliVersion,omitempty"`
+	VersionSupported bool   `json:"versionSupported"`
+	AuthStatus       string `json:"authStatus,omitempty"`
+	AccountEmail     string `json:"accountEmail,omitempty"`
+	Matched          bool   `json:"matched"`
+	AccountID        string `json:"accountId,omitempty"`
+	LastSuccessAt    int64  `json:"lastSuccessAt"`
+	LastAttemptAt    int64  `json:"lastAttemptAt"`
+	LastError        string `json:"lastError,omitempty"`
+	NextSyncAt       int64  `json:"nextSyncAt"`
 }
 
 func QueryStatus(parent context.Context, socket string) (StatusSnapshot, error) {
@@ -51,6 +68,61 @@ func queryStatus(parent context.Context, client *localClient) (StatusSnapshot, e
 	return status, nil
 }
 
+func RefreshAntigravity(parent context.Context, socket string) (AntigravityStatus, error) {
+	client, err := openLocalClient(socket)
+	if err != nil {
+		return AntigravityStatus{}, err
+	}
+	return refreshAntigravity(parent, client)
+}
+
+func refreshAntigravity(parent context.Context, client *localClient) (AntigravityStatus, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	request, err := client.newRequest(ctx, http.MethodPost, "/antigravity/refresh", nil)
+	if err != nil {
+		return AntigravityStatus{}, err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return AntigravityStatus{}, fmt.Errorf("无法连接本机代理或等待 Antigravity 刷新超时")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return AntigravityStatus{}, fmt.Errorf("本机代理刷新 Antigravity 余量返回 HTTP %d", response.StatusCode)
+	}
+	var status AntigravityStatus
+	if err := json.NewDecoder(io.LimitReader(response.Body, model.MaxReportBytes)).Decode(&status); err != nil {
+		return AntigravityStatus{}, fmt.Errorf("本机代理的 Antigravity 状态响应无效")
+	}
+	return status, nil
+}
+
+func WriteAntigravityStatus(output io.Writer, status AntigravityStatus) error {
+	var detail string
+	switch {
+	case status.LastAttemptAt != 0 && status.NextSyncAt == 0:
+		detail = "正在同步"
+	case status.LastError != "":
+		detail = status.LastError
+	case !status.Enabled && status.NextSyncAt == 0:
+		detail = "已禁用"
+	case !status.CLIInstalled:
+		detail = "未检测到 agy，等待下次探测"
+	case status.AuthStatus == "signed_out":
+		detail = "未登录"
+	case status.AuthStatus == "signed_in":
+		detail = status.AccountEmail + "  未匹配账号"
+		if status.Matched {
+			detail = status.AccountEmail + "  已匹配账号"
+		}
+	default:
+		detail = "等待同步"
+	}
+	_, err := fmt.Fprintf(output, "Antigravity 余量同步  %s  最近成功  %s\n", detail, formatTime(status.LastSuccessAt))
+	return err
+}
+
 func WriteStatusTable(output io.Writer, status StatusSnapshot) error {
 	if _, err := fmt.Fprintf(output, "%s (%s)  %s  等待 %d  运行 %d  空闲 %d\n最近成功上报  %s\n",
 		status.DeviceName, status.DeviceID, status.State, status.Counts.Waiting, status.Counts.Running,
@@ -66,6 +138,11 @@ func WriteStatusTable(output io.Writer, status StatusSnapshot) error {
 	}
 	if status.LastError != "" {
 		if _, err := fmt.Fprintln(output, "最近上报错误 ", status.LastError); err != nil {
+			return err
+		}
+	}
+	if status.Antigravity != nil {
+		if err := WriteAntigravityStatus(output, *status.Antigravity); err != nil {
 			return err
 		}
 	}

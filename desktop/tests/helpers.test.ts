@@ -62,8 +62,36 @@ test('日志清理请求头、JSON、环境变量、引号和查询参数中的�
   }
   assert.equal(redactLog('{"token":"line\\" tail","other":true}'), '{"token":"[已脱敏]","other":true}')
   assert.equal(redactLog('复制了 ' + secret, secret), '复制了 [已脱敏]')
+  assert.equal(redactLog(redactLog('Bearer one&two token=one&two', 'one&two')), 'Bearer [已脱敏] token=[已脱敏]')
   assert.equal(redactLog('连接延迟 23ms'), '连接延迟 23ms')
   assert.ok(redactLog(samples[6]).endsWith('&next=page'))
+})
+
+test('不同代理协议均隐藏完整凭据，保留主机、端口和普通邮箱', () => {
+  for (const [scheme, host] of [['http', 'proxy.example.com:8080'], ['https', 'proxy:443'],
+    ['socks5', '127.0.0.1:1080'], ['SOCKS5', '[::1]:1080']]) {
+    const url = scheme + '://private-user:p%40ss:w@rd@' + host
+    const masked = scheme + '://***@' + host
+    assert.equal(redactLog(url), masked)
+    assert.equal(redactLog(masked), masked)
+  }
+  const line = '连接 http://alice:secret1@proxy:80，改用 socks5://bob:secret2@localhost:1080\n' +
+    '{"agyProxyUrl":"https://eve:secret3@proxy:443","token":"secret4"} 联系 ops@example.com'
+  assert.equal(redactLog(line), '连接 http://***@proxy:80，改用 socks5://***@localhost:1080\n' +
+    '{"agyProxyUrl":"https://***@proxy:443","token":"[已脱敏]"} 联系 ops@example.com')
+  assert.equal(redactLog('https://relay/path/user@example.com'), 'https://relay/path/user@example.com')
+  const json = '{"url":"https://example.com","email":"dev@example.com"}'
+  assert.equal(redactLog(json), json)
+})
+
+test('错误只回显代理凭据片段、原始非法地址或解码后的密码时也能脱敏', () => {
+  const proxy = 'https://private-user:p%40ss%3Aword@proxy:8443'
+  const text = redactLog(proxy + ' private-user:p@ss:word p%40ss%3Aword device-secret', 'device-secret', proxy)
+  assert.doesNotMatch(text, /proxy|private-user|ss:word|ss%3Aword|device-secret/)
+  assert.equal(redactLog('地址无效 invalid:raw%zz@bad', '', 'invalid:raw%zz@bad'), '地址无效 [已脱敏]')
+  assert.equal(redactLog('token=secret1 Bearer secret2 e:b', '', 'http://e:b@host'),
+    'token=[已脱敏] Bearer [已脱敏] [已脱敏]:[已脱敏]')
+  assert.equal(redactLog('password=p&ss', '', 'https://user:p%26ss@proxy'), 'password=[已脱敏]')
 })
 
 test('暂停和断开优先于任何灯色', () => {

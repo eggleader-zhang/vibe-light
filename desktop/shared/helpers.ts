@@ -77,12 +77,35 @@ export function stableBinaryPath(platform: string, home: string, localAppData?: 
 
 const secretKey = '(?:[\\w.-]*[-_.])?(?:access[-_]?token|refresh[-_]?token|auth[-_]?token|api[-_]?token|api[-_]?key|token|secret|password)'
 const jsonSecret = new RegExp('(["\\x27]' + secretKey + '["\\x27]\\s*:\\s*)("(?:\\\\.|[^"\\\\])*"|\\x27(?:\\\\.|[^\\x27\\\\])*\\x27)', 'gi')
-const valueSecret = new RegExp('(\\b' + secretKey + '\\s*[=:]\\s*)("(?:\\\\.|[^"\\\\])*"|\\x27[^\\x27]*\\x27|[^\\s&;,#\\]\\}"\\x27]+)', 'gi')
-export function redactLog(input: string, secret?: string): string {
-  let text = input
+const valueSecret = new RegExp('(\\b' + secretKey + '\\s*[=:]\\s*)(\\[已脱敏\\]|"(?:\\\\.|[^"\\\\])*"|\\x27[^\\x27]*\\x27|[^\\s&;,#\\]\\}"\\x27]+)', 'gi')
+export function redactLog(input: string, secret?: string, proxyUrl?: string): string {
+  const proxy = proxyUrl?.trim()
+  let text = proxy ? input.replaceAll(proxy, '[已脱敏]') : input
+  text = text.replace(/:\/\/[^/?#\s"]*@/g, '://***@')
   if (secret) text = text.replaceAll(secret, '[已脱敏]')
-  return text.replace(/(\bBearer[ \t]+)[^\s"'&,;\]}]+/gi, '$1[已脱敏]')
+  // 代理错误也可能单独回显用户名、密码，或先解码再回显。
+  const credentials = proxy && /^(?:[a-z][\w+.-]*:\/\/)?([^/?#\s]+)@/i.exec(proxy)?.[1]
+  const secrets = new Set<string>()
+  if (credentials) {
+    const colon = credentials.indexOf(':')
+    const parts = colon < 0 ? [credentials] : [credentials.slice(0, colon), credentials.slice(colon + 1)]
+    for (const part of parts) {
+      if (!part) continue
+      secrets.add(part)
+      try { secrets.add(decodeURIComponent(part)) } catch { /* 非法转义仅匹配原文。 */ }
+    }
+  }
+  // 带分隔符的凭据先整体替换，普通单词在识别完令牌字段后再替换，避免破坏字段名。
+  const values = [...secrets].sort((a, b) => b.length - a.length)
+  for (const value of values) if (/[^\w.-]/.test(value)) text = text.replaceAll(value, '[已脱敏]')
+  text = text.replace(/(\bBearer[ \t]+)(?:\[已脱敏\]|[^\s"'&,;\]}]+)/gi, '$1[已脱敏]')
     .replace(jsonSecret, '$1"[已脱敏]"').replace(valueSecret, '$1[已脱敏]')
+  for (const value of values) {
+    if (!/^[\w.-]+$/.test(value)) continue
+    const pattern = /^[a-z0-9]{1,7}$/i.test(value) ? new RegExp('\\b' + value + '\\b', 'g') : value
+    text = text.replaceAll(pattern, '[已脱敏]')
+  }
+  return text
 }
 
 export function trayKey(paused: boolean, connected: boolean, state?: AgentState): TrayKey {

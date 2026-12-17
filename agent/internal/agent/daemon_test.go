@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"home-hub-cloud/agent/internal/model"
@@ -413,4 +414,121 @@ func await[T any](t *testing.T, sample func() (T, bool)) T {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func TestDaemonAntigravityRefresh(t *testing.T) {
+	cfg := testAgyConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		d, err := newDaemon(cfg, log.New(io.Discard, "", 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var collections, heartbeats, reports atomic.Int32
+		runner := mockAgy(func(ctx context.Context, cmd agyCommand) ([]byte, error) {
+			if cmd == agyUsage {
+				switch collections.Add(1) {
+				case 2:
+					// 超过本机服务默认的两秒写超时，且跨过下一次心跳。
+					time.Sleep(3 * time.Second)
+				case 4:
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+			}
+			return successfulAgy(ctx, cmd)
+		})
+		d.usage = newAntigravityUsage(d.config, runner)
+		remote := &http.Client{Transport: usageTransport(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/api/v1/devices/work/report":
+				heartbeats.Add(1)
+				return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+			case "/api/v1/usage/antigravity/report":
+				n := reports.Add(1)
+				if n == 3 {
+					return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(cfg.Token))}, nil
+				}
+				body := fmt.Sprintf(`{"matched":true,"accountId":"account-%d","recommendedIntervalSeconds":350}`, n)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			default:
+				return nil, errors.New("意外的上报路径")
+			}
+		})}
+		pipe, localHTTP := testhttp.Pipe()
+		defer localHTTP.CloseIdleConnections()
+		local := &localClient{Client: localHTTP, baseURL: "http://vibe-agent", token: "local-test"}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- d.serve(ctx, &localListener{Listener: pipe, token: local.token}, remote) }()
+		defer func() {
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("代理退出错误：%v", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Error("代理未及时取消采集")
+			}
+		}()
+		synctest.Wait()
+		status, err := queryStatus(ctx, local)
+		if err != nil || status.Antigravity == nil || status.Antigravity.AccountID != "account-1" ||
+			status.Antigravity.NextSyncAt != time.Now().Unix()+350 || !status.Connected {
+			t.Fatalf("代理启动后没有立即完成两类上报：%+v，%v", status, err)
+		}
+		var table bytes.Buffer
+		if err := WriteStatusTable(&table, status); err != nil || !strings.Contains(table.String(), "Antigravity 余量同步") ||
+			!strings.Contains(table.String(), "dev@example.org") || strings.Contains(table.String(), "future") {
+			t.Error("余量状态展示错误或泄露了原始数据")
+		}
+
+		sendHook(ctx, local, Event{Harness: Antigravity, SessionID: "session", Name: stop})
+		synctest.Wait()
+		time.Sleep(24 * time.Second)
+		before := heartbeats.Load()
+		type result struct {
+			status AntigravityStatus
+			err    error
+		}
+		refreshed := make(chan result, 2)
+		refresh := func() {
+			got, err := refreshAntigravity(ctx, local)
+			refreshed <- result{got, err}
+		}
+		go refresh()
+		go refresh()
+		synctest.Wait()
+		if collections.Load() != 2 {
+			t.Fatal("并发手动刷新未绕过冷却或启动了多个 agy")
+		}
+		during, err := queryStatus(ctx, local)
+		if err != nil || during.Antigravity == nil || during.Antigravity.LastAttemptAt != time.Now().Unix() ||
+			during.Antigravity.AccountID != "account-1" {
+			t.Fatalf("采集期间原状态不可读：%+v，%v", during, err)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if heartbeats.Load() != before+1 || reports.Load() != 1 {
+			t.Fatal("余量采集阻塞了红绿灯心跳或提前返回")
+		}
+		for range 2 {
+			got := <-refreshed
+			if got.err != nil || got.status.AccountID != "account-2" || got.status.LastSuccessAt != time.Now().Unix() ||
+				got.status.NextSyncAt != time.Now().Unix()+350 || got.status.LastAttemptAt != time.Now().Unix()-3 {
+				t.Fatalf("慢速刷新未返回最新状态：%+v，%v", got.status, got.err)
+			}
+		}
+		last := time.Now().Unix()
+		time.Sleep(time.Second)
+		failed, err := refreshAntigravity(ctx, local)
+		if err != nil || failed.LastSuccessAt != last || !strings.Contains(failed.LastError, "鉴权失败") || strings.Contains(failed.LastError, cfg.Token) {
+			t.Fatalf("刷新失败后未保留成功时间或回显了响应正文：%+v，%v", failed, err)
+		}
+		go refresh()
+		synctest.Wait()
+		if collections.Load() != 4 {
+			t.Fatal("未进入退出前的采集")
+		}
+	})
 }

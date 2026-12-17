@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { redactLog, stableBinaryPath } from '../shared/helpers.ts'
-import type { ConfigPayload, ConfigSummary, ConnectionResult, HookOptions, HooksResult,
+import type { AntigravityStatus, ConfigPayload, ConfigSummary, ConnectionResult, HookOptions, HooksResult,
   HookTarget, Inspection, LogSource, StatusSnapshot } from '../shared/types.ts'
 
 interface SidecarOptions {
@@ -26,6 +26,12 @@ async function digest(path: string) {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(path)) hash.update(chunk)
   return hash.digest('hex')
+}
+function usageStatus(status: AntigravityStatus): AntigravityStatus {
+  // Go 在未登录、尚未探测或无错误时会省略空字符串。
+  return { ...status, cliPath: status.cliPath ?? '', cliVersion: status.cliVersion ?? '',
+    authStatus: status.authStatus ?? '', accountEmail: status.accountEmail ?? '', accountId: status.accountId ?? '',
+    lastError: redactLog(status.lastError ?? '') }
 }
 const retryDelays = [1000, 2000, 5000, 10000]
 export const managedHarnesses = ['codex', 'antigravity', 'claude'] as const
@@ -110,7 +116,8 @@ export class Sidecar {
       let received = 0
       let failure = ''
       const terminate = (reason: string) => { failure = reason; child.kill('SIGKILL') }
-      const timeout = setTimeout(() => terminate('代理命令执行超时。'), args[0] === 'status' ? 3500 : 12000)
+      const timeoutMs = args[0] === 'status' ? 3500 : args[0] === 'antigravity-sync' ? 26000 : 12000
+      const timeout = setTimeout(() => terminate('代理命令执行超时。'), timeoutMs)
       const collect = (chunks: Buffer[], chunk: Buffer) => {
         received += chunk.length
         if (received <= 2 * 1024 * 1024) chunks.push(chunk)
@@ -134,7 +141,7 @@ export class Sidecar {
         }
         const parts = [failure, typeof data?.error === 'string' ? data.error : '', stderr].filter(Boolean)
         if (!parts.length) parts.push(code === 0 ? '代理返回了无效的 JSON。' : '代理异常退出（' + (signal ?? code) + '）。')
-        reject(new Error(redactLog([...new Set(parts)].join('\n'), payload?.token)))
+        reject(new Error(redactLog([...new Set(parts)].join('\n'), payload?.token, payload?.agyProxyUrl)))
       })
       child.stdin.end(payload ? JSON.stringify(payload) : undefined)
     })
@@ -156,7 +163,15 @@ export class Sidecar {
   uninstallHarness(target: HookTarget) {
     return this.json<HooksResult>(['uninstall', target, '--json'])
   }
-  getStatus() { return this.json<StatusSnapshot>(['status', '--json']) }
+  async getStatus() {
+    const status = await this.json<StatusSnapshot>(['status', '--json'])
+    if (status.antigravity) status.antigravity = usageStatus(status.antigravity)
+    status.lastError = redactLog(status.lastError ?? '')
+    return status
+  }
+  async syncAntigravityUsage(): Promise<AntigravityStatus> {
+    return usageStatus(await this.json<AntigravityStatus>(['antigravity-sync', '--json']))
+  }
 
   private start(): Promise<void> {
     if (!this.wanted || this.disposed || this.child) return Promise.resolve()
@@ -167,8 +182,9 @@ export class Sidecar {
     for (const [stream, source] of [[child.stdout, '代理输出'], [child.stderr, '代理错误']] as const) {
       const lines = createInterface({ input: stream, crlfDelay: Infinity })
       lines.on('line', line => {
-        this.options.log(source, line)
-        if (source === '代理错误') this.lastExit = redactLog(line)
+        const message = redactLog(line)
+        this.options.log(source, message)
+        if (source === '代理错误') this.lastExit = message
       })
     }
     this.closed = new Promise(done => child.once('close', (code, signal) => {

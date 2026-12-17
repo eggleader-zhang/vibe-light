@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import type { ConfigSummary, ConnectionResult, HooksResult, Inspection } from '../shared/types.ts'
 
 const platform = process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux'
-const agent = join(process.cwd(), 'resources', 'bin', platform + '-' + process.arch, platform === 'win' ? 'vibe-agent.exe' : 'vibe-agent')
+const agent = process.env.VIBE_AGENT_BIN ? resolve(process.env.VIBE_AGENT_BIN)
+  : join(process.cwd(), 'resources', 'bin', platform + '-' + process.arch, platform === 'win' ? 'vibe-agent.exe' : 'vibe-agent')
 test('实际 Go 代理的配置合并、检测、安装、路径漂移及卸载契约', { skip: !existsSync(agent) && '本机二进制尚未准备' }, t => {
   const work = join(process.cwd(), '.work')
   mkdirSync(work, { recursive: true })
@@ -25,12 +26,16 @@ test('实际 Go 代理的配置合并、检测、安装、路径漂移及卸载�
     const result = spawnSync(agent, ['--config', config, ...args], { env, encoding: 'utf8', windowsHide: true, timeout: 5000,
       input: input && JSON.stringify(input) })
     assert.equal(result.status, 0, result.stderr)
-    assert.doesNotMatch(result.stdout + result.stderr, /private-contract-fixture/)
+    assert.doesNotMatch(result.stdout + result.stderr, /private-contract-fixture|private-proxy|proxy-user/)
     return JSON.parse(result.stdout) as T
   }
   const secret = 'private-contract-fixture'
+  // 显式指定测试目录中的路径，避免执行本机已经登录的 agy。
+  const agyBinPath = join(root, platform === 'win' ? 'agy.exe' : 'agy')
+  const agyProxyUrl = 'socks5://proxy-user:private-proxy%40pass@127.0.0.1:1080'
   const saved = call<ConfigSummary>(['config-save', '--stdin-json'], { token: secret, relayUrl: 'http://localhost:8080/p/API/v1///',
-    deviceName: '契约测试', socketPath: join(root, 'agent.sock'), dshSessionsDir: 'off' })
+    deviceName: '契约测试', socketPath: join(root, 'agent.sock'), dshSessionsDir: 'off',
+    antigravityUsageEnabled: false, agyBinPath, agyProxyUrl })
   assert.equal(saved.relayUrl, 'http://localhost:8080/p')
   assert.equal(saved.hasToken, true)
   assert.ok(!('token' in saved))
@@ -40,6 +45,31 @@ test('实际 Go 代理的配置合并、检测、安装、路径漂移及卸载�
   assert.equal(probe.ok, false)
   const inspect = (binary = agent) => call<Inspection>(['inspect', '--json', '--binary', binary, ...dirs])
   let snapshot = inspect()
+  if (snapshot.harnesses.antigravity.usageEnabled !== undefined || saved.antigravityUsageEnabled !== undefined) {
+    assert.equal(saved.agyProxyUrl, 'socks5://***@127.0.0.1:1080')
+    assert.equal(snapshot.agyProxyUrl, saved.agyProxyUrl)
+    assert.equal(snapshot.agyBinPath, agyBinPath)
+    assert.equal(snapshot.antigravityUsageEnabled, false)
+    const cli = snapshot.harnesses.antigravity
+    assert.equal(cli.cliInstalled, false)
+    assert.equal(cli.cliPath, '')
+    assert.equal(cli.cliVersion, '')
+    assert.equal(cli.usageEnabled, false)
+    assert.equal(cli.usageSupported, false)
+    call<ConfigSummary>(['config-save', '--stdin-json'], { antigravityUsageEnabled: true })
+    assert.equal(JSON.parse(readFileSync(config, 'utf8')).agyProxyUrl, agyProxyUrl)
+    if (platform !== 'win') {
+      writeFileSync(agyBinPath, '#!/bin/sh\n[ "$*" = "--version" ] && echo "agy 1.5.22"\n', { mode: 0o755 })
+      const detected = inspect().harnesses.antigravity
+      assert.equal(detected.cliInstalled, true)
+      assert.equal(detected.cliPath, agyBinPath)
+      assert.equal(detected.cliVersion, '1.5.22')
+      assert.equal(detected.usageEnabled, true)
+      assert.equal(detected.usageSupported, true)
+    }
+    call<ConfigSummary>(['config-save', '--stdin-json'], { agyProxyUrl: '' })
+    assert.ok(!('agyProxyUrl' in JSON.parse(readFileSync(config, 'utf8'))))
+  } else t.diagnostic('当前代理为旧版，设置 VIBE_AGENT_BIN 可验证 Antigravity 余量契约。')
   assert.deepEqual(snapshot.harnesses.claude, { detected: false, hooksInstalled: false, pathMismatch: false, hooksPath: settings })
   assert.equal(snapshot.harnesses.codex.detected, false)
   const original = { permissions: { allow: ['Read'] }, env: { CUSTOM: '保留' },

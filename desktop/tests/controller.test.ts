@@ -4,7 +4,13 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { Controller } from '../electron/controller.ts'
-import type { ConfigPayload, ConnectionResult, HookOptions, Inspection, SetupInput, StatusSnapshot } from '../shared/types.ts'
+import type { AntigravityStatus, ConfigPayload, ConnectionResult, HookOptions, Inspection, SetupInput, StatusSnapshot } from '../shared/types.ts'
+
+const usage: AntigravityStatus = {
+  enabled: true, cliInstalled: true, cliPath: '/bin/agy', cliVersion: '1.5.22', versionSupported: true,
+  authStatus: 'signed_in', accountEmail: 'user@example.com', matched: true, accountId: 'test',
+  lastSuccessAt: 100, lastAttemptAt: 99, lastError: '', nextSyncAt: 700,
+}
 
 function fixture(t: TestContext) {
   const work = join(process.cwd(), '.work')
@@ -47,7 +53,7 @@ function fixture(t: TestContext) {
   })
   t.mock.method(runtime.agent, 'resume', async () => { order.push('启动') })
   t.mock.method(runtime.agent, 'waitReady', async () => { order.push('就绪'); return status })
-  return { runtime, input, info, probe, order, probes, saves, installs }
+  return { runtime, input, info, status, probe, order, probes, saves, installs }
 }
 
 test('连接、保存、按检测结果适配、启动、自启依次执行，编辑时空令牌被省略', async t => {
@@ -81,6 +87,105 @@ test('鉴权失败即停止，后续重试跳过未检测到的智能体', async
   info.harnesses.claude.detected = false
   await runtime.configure(input)
   assert.deepEqual(installs.map(([name]) => name), ['antigravity'])
+})
+
+test('连接设置保留原始代理凭据，显式清空及更换地址才写入，探测中转不携带 agy 配置', async t => {
+  const { runtime, input, info, probes, saves } = fixture(t)
+  for (const masked of ['http://***@proxy:8080', 'socks5://***@[::1]:1080', '[已脱敏]']) {
+    info.agyProxyUrl = masked
+    await runtime.configure({ ...input, agyProxyUrl: ' ' + masked + ' ', agyBinPath: ' /path to/agy ', antigravityUsageEnabled: false })
+    assert.deepEqual(saves.at(-1), { ...probes[0], dshSessionsDir: '', agyBinPath: '/path to/agy', antigravityUsageEnabled: false })
+  }
+  await runtime.configure({ ...input, agyBinPath: '', agyProxyUrl: '' })
+  assert.deepEqual(saves.at(-1), { ...probes[0], dshSessionsDir: '', agyBinPath: '', agyProxyUrl: '' })
+  const proxy = 'socks5://new-user:new-password@127.0.0.1:1080'
+  await runtime.configure({ ...input, agyProxyUrl: ' ' + proxy, antigravityUsageEnabled: true })
+  assert.deepEqual(saves.at(-1), { ...probes[0], dshSessionsDir: '', agyProxyUrl: proxy, antigravityUsageEnabled: true })
+  for (const probe of probes) assert.deepEqual(probe, { relayUrl: info.relayUrl, deviceId: info.deviceId, deviceName: '工作机' })
+  assert.doesNotMatch(runtime.logs.format(), /new-user|new-password/)
+})
+
+test('拒绝非法路径、代理地址和残留的脱敏占位，不向进度和日志回显凭据', async t => {
+  const { runtime, input, order } = fixture(t)
+  await assert.rejects(runtime.configure({ ...input, agyBinPath: 'agy\0test' }), /路径/)
+  for (const agyProxyUrl of ['user:private-pass@bad', 'http://***@changed', 'http://user:private-pass@bad host']) {
+    await assert.rejects(runtime.configure({ ...input, agyProxyUrl }), /代理/)
+    assert.doesNotMatch(runtime.state.progress?.message ?? '', /private-pass/)
+  }
+  assert.deepEqual(order, [])
+  assert.doesNotMatch(runtime.logs.format(), /private-pass/)
+})
+
+test('余量开关仅保存对应字段，运行中的托管代理重启并广播最新检测与状态', async t => {
+  const { runtime, info, order, status, saves } = fixture(t)
+  runtime.state.inspection = { ...info }
+  info.daemonRunning = true
+  info.antigravityUsageEnabled = true
+  status.antigravity = usage
+  t.mock.getter(runtime.agent, 'managing', () => true)
+  t.mock.method(runtime.agent, 'pause', async () => { order.push('暂停') })
+  const changes: boolean[] = []
+  runtime.onChange = () => changes.push(runtime.state.busy)
+  await runtime.setAntigravityUsage(true)
+  assert.deepEqual(saves, [{ antigravityUsageEnabled: true }])
+  assert.deepEqual(order, ['保存', '检测', '暂停', '启动', '就绪'])
+  assert.equal(runtime.state.inspection.antigravityUsageEnabled, true)
+  assert.deepEqual(runtime.state.status?.antigravity, usage)
+  assert.deepEqual(changes, [true, false])
+})
+
+test('暂停、未运行或独立运行时切换余量同步均不接管或重启代理', async t => {
+  const { runtime, info, order, status, saves } = fixture(t)
+  const managing = t.mock.getter(runtime.agent, 'managing', () => true)
+  t.mock.method(runtime.agent, 'pause', async () => { order.push('暂停') })
+  t.mock.method(runtime.agent, 'getStatus', async () => { order.push('状态'); return status })
+  info.daemonRunning = true
+  runtime.store.update({ paused: true })
+  await runtime.setAntigravityUsage(false)
+  assert.equal(runtime.state.prefs.paused, true)
+  assert.equal(runtime.state.status, null)
+  runtime.store.update({ paused: false })
+  info.daemonRunning = false
+  await runtime.setAntigravityUsage(true)
+  managing.mock.restore()
+  info.daemonRunning = true
+  await runtime.setAntigravityUsage(false)
+  assert.deepEqual(saves, [false, true, false].map(antigravityUsageEnabled => ({ antigravityUsageEnabled })))
+  assert.deepEqual(order, ['保存', '检测', '保存', '检测', '保存', '检测', '状态'])
+  assert.deepEqual(runtime.state.status, status)
+})
+
+test('手动同步合并余量状态、保留会话和连接信息，拒绝并发操作', async t => {
+  const { runtime, status, order } = fixture(t)
+  runtime.state.status = { ...status, antigravity: { ...usage, matched: false } }
+  t.mock.getter(runtime.agent, 'managing', () => true)
+  const sync = t.mock.method(runtime.agent, 'syncAntigravityUsage', async () => usage)
+  const first = runtime.syncAntigravityUsage()
+  await assert.rejects(runtime.syncAntigravityUsage(), /上一项操作/)
+  await first
+  assert.equal(sync.mock.callCount(), 1)
+  assert.deepEqual(order, [])
+  assert.deepEqual(runtime.state.status, { ...status, antigravity: usage })
+  assert.equal(runtime.state.busy, false)
+  assert.ok(runtime.state.revision > 0)
+})
+
+test('同步前检查连接配置、暂停和守护进程，缺少快照时重新获取状态', async t => {
+  const { runtime, info, status, order } = fixture(t)
+  t.mock.method(runtime.agent, 'syncAntigravityUsage', async () => { order.push('同步'); return usage })
+  t.mock.method(runtime.agent, 'getStatus', async () => { order.push('状态'); return status })
+  info.hasToken = false
+  await assert.rejects(runtime.syncAntigravityUsage(), /连接设置/)
+  info.hasToken = true
+  runtime.store.update({ paused: true })
+  await assert.rejects(runtime.syncAntigravityUsage(), /暂停/)
+  runtime.store.update({ paused: false })
+  await assert.rejects(runtime.syncAntigravityUsage(), /未运行/)
+  assert.deepEqual(order, ['检测'])
+  info.daemonRunning = true
+  await runtime.syncAntigravityUsage()
+  assert.deepEqual(order, ['检测', '检测', '同步', '状态'])
+  assert.deepEqual(runtime.state.status, { ...status, antigravity: usage })
 })
 
 test('Claude Code 开关直接管理托管 Hook，每次操作后重新检测', async t => {

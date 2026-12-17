@@ -47,8 +47,13 @@ type HarnessInspection struct {
 	} `json:"codex"`
 	Antigravity struct {
 		HookInspection
-		Detected  bool   `json:"detected"`
-		HooksPath string `json:"hooksPath"`
+		Detected       bool   `json:"detected"`
+		HooksPath      string `json:"hooksPath"`
+		CLIInstalled   bool   `json:"cliInstalled"`
+		CLIPath        string `json:"cliPath"`
+		CLIVersion     string `json:"cliVersion"`
+		UsageEnabled   bool   `json:"usageEnabled"`
+		UsageSupported bool   `json:"usageSupported"`
 	} `json:"antigravity"`
 	DSH struct {
 		Detected    bool   `json:"detected"`
@@ -129,6 +134,19 @@ func inspect(ctx context.Context, options InspectOptions, query func(context.Con
 	h.DSH.SessionsDir = cfg.publicText(sessions)
 	h.DSH.Enabled = sessions != ""
 	h.DSH.Detected = isDirectory(sessions)
+
+	// 这里只探测本地版本，不读取登录状态或联网查询余量。
+	cli, installed := resolveAgyBinary(cfg.AgyBinPath)
+	h.Antigravity.CLIInstalled = installed
+	h.Antigravity.CLIPath = cfg.publicText(cli)
+	h.Antigravity.UsageEnabled = cfg.antigravityEnabled(installed)
+	if installed {
+		versionCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		version, _ := readAgyVersion(versionCtx, agyExec{proxyURL: cfg.AgyProxyURL}, cli)
+		cancel()
+		h.Antigravity.CLIVersion = cfg.publicText(version)
+		h.Antigravity.UsageSupported = supportsAgyUsage(version)
+	}
 
 	// 端点文件可能已失效，只有本机代理实际响应状态查询才算运行中。
 	probe, cancel := context.WithTimeout(ctx, 400*time.Millisecond)

@@ -13,6 +13,7 @@ export function Settings({ state, onDone, run }: { state: DesktopSnapshot; onDon
   const [form, setForm] = useState<SetupInput>(() => ({
     relayUrl: info?.relayUrl ?? '', token: '', deviceName: info?.deviceName || info?.defaultDeviceName || state.hostname,
     deviceId: info?.deviceId ?? '', dshSessionsDir: info?.dshSessionsDir ?? '',
+    agyBinPath: info?.agyBinPath ?? '', agyProxyUrl: info?.agyProxyUrl ?? '',
   }))
   const [showToken, setShowToken] = useState(false)
   const [advanced, setAdvanced] = useState(false)
@@ -22,7 +23,7 @@ export function Settings({ state, onDone, run }: { state: DesktopSnapshot; onDon
   if (form.relayUrl.trim()) {
     try { preview = normalizeRelayUrl(form.relayUrl) } catch (e) { urlError = (e as Error).message }
   }
-  const change = (key: keyof SetupInput, value: string) => {
+  const change = (key: Exclude<keyof SetupInput, 'antigravityUsageEnabled'>, value: string) => {
     setForm(previous => ({ ...previous, [key]: value }))
     setLocalError('')
     setSubmitted(false)
@@ -71,6 +72,14 @@ export function Settings({ state, onDone, run }: { state: DesktopSnapshot; onDon
             <label htmlFor="sessions">DeepSeek 会话目录</label>
             <div className="field"><input id="sessions" className="mono" value={form.dshSessionsDir}
               placeholder="留空自动检测，输入 off 关闭" onChange={e => change('dshSessionsDir', e.target.value)} /></div>
+            <label htmlFor="agy-bin">agy 可执行路径</label>
+            <div className="field"><input id="agy-bin" className="mono" spellCheck={false} value={form.agyBinPath}
+              placeholder="留空自动检测 ~/.local/bin/agy 或 agy.exe" onChange={e => change('agyBinPath', e.target.value)} /></div>
+            <label htmlFor="agy-proxy">agy 专用代理</label>
+            <div className="field"><input id="agy-proxy" className="mono" inputMode="url" autoCapitalize="none" spellCheck={false}
+              value={form.agyProxyUrl} aria-describedby="agy-proxy-hint" placeholder="留空继承系统代理，仅作用于 agy 子进程"
+              onChange={e => change('agyProxyUrl', e.target.value)} /></div>
+            <p className="hint" id="agy-proxy-hint">保存后密码自动脱敏，不影响中转直连</p>
           </div>}
         </fieldset>
       </form>

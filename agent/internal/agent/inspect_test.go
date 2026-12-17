@@ -17,6 +17,7 @@ import (
 
 func TestInspectDaemon(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("VIBE_AGY_BIN_PATH", filepath.Join(home, "missing-agy"))
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
@@ -81,6 +82,39 @@ func TestInspectDaemon(t *testing.T) {
 	}
 	if len(actions) != 0 {
 		t.Error("探测没有访问本机状态端点")
+	}
+}
+
+func TestInspectAntigravityCLI(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("VIBE_RELAY_URL", "http://localhost:8080")
+	t.Setenv("VIBE_SOCKET_PATH", filepath.Join(home, "s"))
+	t.Setenv("VIBE_AGY_PROXY_URL", "http://user:secret@proxy:8080")
+	trace := filepath.Join(home, "calls")
+	t.Setenv("VIBE_TEST_AGY_TRACE", trace)
+	binary := agyTestBinary(t, "inspect")
+	options := InspectOptions{ConfigPath: filepath.Join(home, "cfg"), ClaudeDir: home}
+	for _, tc := range []struct {
+		mode, path         string
+		installed, enabled bool
+	}{
+		{"auto", binary, true, true}, {"false", binary, true, false},
+		{"auto", trace + "-missing", false, false}, {"true", trace + "-missing", false, true},
+	} {
+		t.Setenv("VIBE_ANTIGRAVITY_USAGE_ENABLED", tc.mode)
+		t.Setenv("VIBE_AGY_BIN_PATH", tc.path)
+		result, err := Inspect(t.Context(), options)
+		got := result.Harnesses.Antigravity
+		if err != nil || got.CLIInstalled != tc.installed || got.UsageEnabled != tc.enabled ||
+			got.UsageSupported != tc.installed || (got.CLIPath == binary) != tc.installed ||
+			(got.CLIVersion == "1.5.32") != tc.installed || result.AgyProxyURL != "http://***@proxy:8080" {
+			t.Errorf("模式 %s 下 CLI 探测错误：%+v，%v", tc.mode, got, err)
+		}
+	}
+	if got := string(readTestFile(t, trace)); got != "--version\n--version\n" {
+		t.Errorf("inspect 执行了额外的命令：%q", got)
 	}
 }
 
