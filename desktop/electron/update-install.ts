@@ -5,9 +5,11 @@ import { constants } from 'node:fs'
 import { access, chmod, copyFile, lstat, mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, win32 } from 'node:path'
 import { promisify } from 'node:util'
+import { redactLog } from '../shared/helpers.ts'
 import { UpdateError } from '../shared/update.ts'
 
-type Launch = (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<void>
+type Launch = (command: string, args: string[], env: NodeJS.ProcessEnv,
+  options?: { cwd?: string; windowsHide?: boolean }) => Promise<void>
 export interface InstallEnvironment {
   platform: NodeJS.Platform
   execPath: string
@@ -15,6 +17,16 @@ export interface InstallEnvironment {
   packaged: boolean
   launch?: Launch
   execute?: (command: string, args: string[]) => Promise<void>
+  openPath?: (path: string) => Promise<string>
+  log?: (message: string) => void
+}
+
+export function updateErrorDetail(error: unknown) {
+  const { code, message, path } = (error ?? {}) as NodeJS.ErrnoException
+  const detail = [code, typeof error === 'string' ? error : message]
+    .filter(value => typeof value === 'string' || typeof value === 'number').join(' ')
+  // 只取首行，避免记录命令输出、文件路径和带签名的下载地址。
+  return redactLog(detail.split(/[\r\n]/, 1)[0], path).replace(/https?:\/\/\S+/gi, '[已脱敏]').slice(0, 512)
 }
 
 async function writable(path: string) {
@@ -50,8 +62,8 @@ export async function installPlan(runtime: InstallEnvironment, file: string) {
   return manual('请退出 Vibe Light，用下载的 AppImage 替换旧版并允许执行。')
 }
 
-async function detached(command: string, args: string[], env: NodeJS.ProcessEnv) {
-  const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true, env })
+const detached: Launch = async (command, args, env, { cwd, windowsHide = true } = {}) => {
+  const child = spawn(command, args, { detached: true, stdio: 'ignore', cwd, windowsHide, env })
   await once(child, 'spawn')
   child.unref()
 }
@@ -100,10 +112,17 @@ export async function prepareInstall(runtime: InstallEnvironment, file: string, 
   const launch = runtime.launch ?? detached
   if (runtime.platform === 'darwin') return prepareMac(runtime, file, target, launch)
   if (runtime.platform === 'win32') {
-    const powershell = win32.join(runtime.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    await launch(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
-      'Wait-Process -Id $env:VIBE_UPDATE_PID -ErrorAction SilentlyContinue; Start-Process -FilePath $env:VIBE_UPDATE_SETUP'],
-    { ...runtime.env, VIBE_UPDATE_PID: String(process.pid), VIBE_UPDATE_SETUP: file })
+    runtime.log?.('正在启动 Windows 静默更新安装包 ' + win32.basename(file) + '。')
+    try {
+      // 让 NSIS 等待旧版退出并在静默安装后重启，工作目录避开旧版安装目录。
+      await launch(file, ['--updated', '/S', '--force-run'], runtime.env, { cwd: win32.dirname(file), windowsHide: false })
+    } catch (error) {
+      runtime.log?.('直接启动安装程序失败。' + (updateErrorDetail(error) || '原因未知。'))
+      if (!runtime.openPath) throw error
+      const reason = await runtime.openPath(file)
+      if (reason !== '') throw new UpdateError('无法通过系统打开安装程序。' + updateErrorDetail(reason))
+      runtime.log?.('回退成功，系统已打开安装向导。')
+    }
     return
   }
   const temporary = target + '.update-' + randomUUID()

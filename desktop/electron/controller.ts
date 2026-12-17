@@ -1,7 +1,7 @@
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { normalizeRelayUrl, redactLog } from '../shared/helpers.ts'
-import { isSafeReleaseUrl, normalizeMirrorUrl } from '../shared/update.ts'
+import { isSafeReleaseUrl, normalizeMirrorUrl, UpdateError } from '../shared/update.ts'
 import type { ConfigPayload, DesktopSnapshot, Harness, Inspection, SetupInput, SetupProgress, UpdateSettingsInput } from '../shared/types.ts'
 import { LogBuffer } from './logs.ts'
 import { managedHarnesses, Sidecar } from './sidecar.ts'
@@ -19,6 +19,7 @@ interface DesktopPaths {
 }
 interface UpdateHost {
   openExternal(url: string): Promise<void>
+  openPath?(path: string): Promise<string>
   reveal(path: string): void
   quit(): void
 }
@@ -73,6 +74,7 @@ export class Controller {
   private polling = false
   private epoch = 0
   private closing = false
+  private pausedForUpdate = false
   private login: LoginItems
 
   constructor(paths: DesktopPaths, login: LoginItems, host?: UpdateHost) {
@@ -82,7 +84,16 @@ export class Controller {
     this.store = new PreferenceStore(paths.userData, message => this.log(message), currentTag)
     this.updater = new Updater({ currentTag, repo: paths.vibeUpdateRepo, version: paths.version, packaged: paths.packaged,
       downloadDir: join(paths.userData, 'updates'), getSettings: () => this.store.value,
-      onChange: () => this.changed(), log: message => this.log(message), quit: host?.quit, reveal: host?.reveal })
+      onChange: () => this.changed(), log: message => this.log(message), quit: host?.quit, reveal: host?.reveal,
+      openPath: host?.openPath,
+      beforeInstall: async () => {
+        if (!this.agent.managing) return
+        this.pausedForUpdate = true
+        await this.agent.pause()
+        this.state.status = null
+        this.changed()
+      },
+    })
     this.state = {
       revision: 0, version: paths.version, hostname: hostname(), prefs: this.store.value, update: this.updater.state,
       inspection: null, status: null, error: '', statusError: '', autostart: false, busy: false, progress: null,
@@ -112,7 +123,7 @@ export class Controller {
     this.epoch++
     this.changed()
     try { return await work() } catch (error) {
-      this.log(errorText(error))
+      if (!(error instanceof UpdateError)) this.log(errorText(error))
       throw error
     } finally { this.state.busy = false; this.changed() }
   }
@@ -161,7 +172,16 @@ export class Controller {
   downloadUpdate() { return this.updater.downloadUpdate() }
   async installUpdate() {
     if (this.state.busy) throw new Error('请等待当前操作完成后再安装。')
-    await this.updater.installUpdate()
+    return this.operation(async () => {
+      try { await this.updater.installUpdate() } catch (error) {
+        if (this.pausedForUpdate && !this.closing) {
+          try { await this.agent.resume() } catch (restartError) {
+            this.log('安装更新失败后无法恢复后台代理。' + errorText(restartError))
+          }
+        }
+        throw error
+      } finally { this.pausedForUpdate = false }
+    })
   }
   revealUpdateFile() { return this.updater.revealUpdateFile() }
   async openReleasePage() {

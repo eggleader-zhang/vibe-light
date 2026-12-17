@@ -77,7 +77,8 @@ async function start() {
   const runtime = new Controller({ appPath, resourcesPath: process.resourcesPath, packaged: app.isPackaged,
     userData: app.getPath('userData'), version: app.getVersion(), vibeUpdateRepo, vibeReleaseTag },
   { read: getAutostart, write: setAutostart }, {
-    openExternal: url => shell.openExternal(url), reveal: path => shell.showItemInFolder(path), quit: () => setImmediate(quit),
+    openExternal: url => shell.openExternal(url), openPath: path => shell.openPath(path),
+    reveal: path => shell.showItemInFolder(path), quit: () => setImmediate(quit),
   })
   controller = runtime
   const win = new BrowserWindow({ width: 410, height: 640, show: false, frame: false, resizable: false,

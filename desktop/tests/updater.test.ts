@@ -17,6 +17,7 @@ const repo = 'owner/test-repo'
 const api = 'https://api.github.com/repos/' + repo + '/releases?per_page=15'
 const mirror = 'https://mirror.test/'
 const name = 'Vibe-Light-Linux-x64.deb'
+const setup = 'Vibe-Light-Windows-x64-Setup.exe'
 const base = 'https://github.com/' + repo + '/releases/download/v1.2.0/'
 const data = Buffer.from('已发布的程序内容'.repeat(4096))
 const hash = createHash('sha256').update(data).digest('hex')
@@ -270,25 +271,82 @@ async function downloadAsset(context: Awaited<ReturnType<typeof fixture>>, asset
   assert.equal(updater.state.phase, 'ready')
 }
 
-test('Windows 安装版以环境变量传递路径，助手启动后再退出，便携版只定位文件', async t => {
+test('Windows 安装版在准备完成后直接启动静默更新，确认启动后才退出', async t => {
   const order: string[] = []
   const context = await fixture(t, { platform: 'win32', isWindowsInstalled: true,
-    launch: async (command, args, env) => {
-      assert.match(command, /powershell\.exe$/)
-      assert.match(args.at(-1)!, /Wait-Process.+Start-Process/)
-      assert.equal(env.VIBE_UPDATE_PID, String(process.pid))
-      assert.equal(env.VIBE_UPDATE_SETUP, context.updater.state.downloadedPath)
-      assert.ok(!args.join(' ').includes(env.VIBE_UPDATE_SETUP))
-      order.push('已启动助手')
+    beforeInstall: async () => {
+      await Promise.resolve()
+      order.push('准备完成')
+    },
+    launch: async (command, args, env, options) => {
+      order.push('启动安装程序')
+      assert.equal(command, join(context.downloadDir, setup))
+      assert.deepEqual(args, ['--updated', '/S', '--force-run'])
+      assert.deepEqual(env, {})
+      assert.deepEqual(options, { cwd: context.downloadDir, windowsHide: false })
+      assert.ok(context.logs.some(line => line.includes(setup)))
+      await new Promise<void>(resolve => setImmediate(resolve))
+      order.push('启动成功')
     },
     quit: () => order.push('开始退出'),
   })
-  await downloadAsset(context, 'Vibe-Light-Windows-x64-Setup.exe')
+  await downloadAsset(context, setup)
   assert.equal(context.updater.state.installAction, 'auto')
   await context.updater.installUpdate()
   assert.equal(context.updater.state.phase, 'installing')
-  assert.deepEqual(order, ['已启动助手', '开始退出'])
-  const portable = await fixture(t, { platform: 'win32', isWindowsInstalled: false })
+  assert.deepEqual(order, ['准备完成', '启动安装程序', '启动成功', '开始退出'])
+})
+
+for (const reason of ['', '系统策略禁止打开此文件']) {
+  test(reason ? 'Windows 系统回退失败时保留应用并展示安装错误' : 'Windows 直接启动失败后由系统打开安装向导再退出', async t => {
+    const order: string[] = []
+    const context = await fixture(t, { platform: 'win32', isWindowsInstalled: true,
+      launch: async () => {
+        order.push('直接启动')
+        throw Object.assign(new Error('拒绝访问'), { code: 'EACCES' })
+      },
+      openPath: async file => {
+        assert.match(context.logs.join(''), /直接启动.*EACCES/)
+        order.push(file)
+        return reason
+      },
+      quit: () => order.push('退出'),
+    })
+    await downloadAsset(context, setup)
+    const { updater, logs } = context
+    const file = updater.state.downloadedPath
+    if (reason) {
+      await assert.rejects(updater.installUpdate(), /系统策略禁止/)
+      assert.equal(updater.state.phase, 'error')
+      assert.match(updater.state.error, /无法通过系统打开安装程序/)
+      assert.deepEqual(order, ['直接启动', file])
+    } else {
+      await updater.installUpdate()
+      assert.equal(updater.state.phase, 'installing')
+      assert.match(logs.join(''), /回退.*安装向导/)
+      assert.deepEqual(order, ['直接启动', file, '退出'])
+    }
+  })
+}
+
+test('Windows 无系统回退时保留权限提示，诊断日志隐藏路径和凭据', async t => {
+  const context = await fixture(t, { platform: 'win32', isWindowsInstalled: true,
+    launch: async path => {
+      const message = 'spawn ' + path + ' token=private-token https://download.test/?sig=private-signature'
+      throw Object.assign(new Error(message), { code: 'EPERM', path })
+    },
+    quit: assert.fail,
+  })
+  await downloadAsset(context, setup)
+  await assert.rejects(context.updater.installUpdate(), /访问权限/)
+  assert.equal(context.updater.state.error, '安装更新失败。请检查文件和目录的访问权限。')
+  assert.ok(context.logs.some(line => /诊断.*EPERM.*spawn/.test(line)))
+  assert.doesNotMatch(context.logs.join(''), /下载 \$目录|private-token|private-signature/)
+})
+
+test('Windows 便携版只定位文件，不执行安装前准备', async t => {
+  const portable = await fixture(t, { platform: 'win32', isWindowsInstalled: false,
+    beforeInstall: async () => assert.fail(), quit: assert.fail })
   await downloadAsset(portable, 'Vibe-Light-Windows-x64-portable.zip')
   assert.equal(portable.updater.state.installAction, 'manual')
   await portable.updater.installUpdate()
@@ -296,8 +354,9 @@ test('Windows 安装版以环境变量传递路径，助手启动后再退出，
 })
 
 test('安装前重新计算哈希，不启动已经被替换的可执行文件', async t => {
-  const context = await fixture(t, { platform: 'win32', launch: async () => assert.fail(), quit: assert.fail })
-  await downloadAsset(context, 'Vibe-Light-Windows-x64-Setup.exe')
+  const context = await fixture(t, { platform: 'win32', beforeInstall: async () => assert.fail(),
+    launch: async () => assert.fail(), quit: assert.fail })
+  await downloadAsset(context, setup)
   await writeFile(context.updater.state.downloadedPath, '校验后的修改')
   await assert.rejects(context.updater.installUpdate(), /已被修改/)
   assert.equal(context.updater.state.phase, 'error')

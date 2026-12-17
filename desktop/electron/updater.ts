@@ -8,7 +8,7 @@ import { buildMirrorUrl, compareReleaseVersion, defaultUpdateRepo, isSafeRelease
 import type { ReleaseAsset } from '../shared/update.ts'
 import { UpdateHttp } from './update-http.ts'
 import type { HttpRequest } from './update-http.ts'
-import { installPlan, prepareInstall } from './update-install.ts'
+import { installPlan, prepareInstall, updateErrorDetail } from './update-install.ts'
 import type { InstallEnvironment } from './update-install.ts'
 
 export interface UpdaterOptions extends Partial<InstallEnvironment> {
@@ -18,7 +18,7 @@ export interface UpdaterOptions extends Partial<InstallEnvironment> {
   downloadDir: string
   getSettings: () => UpdateSettingsInput
   onChange?: (state: UpdateState) => void
-  log?: (message: string) => void
+  beforeInstall?: () => Promise<void>
   quit?: () => void
   reveal?: (path: string) => void
   request?: HttpRequest
@@ -86,7 +86,7 @@ export class Updater {
     this.runtime = {
       platform: options.platform ?? process.platform, env: options.env ?? process.env,
       execPath: options.execPath ?? process.execPath, packaged: options.packaged ?? true,
-      launch: options.launch, execute: options.execute,
+      launch: options.launch, execute: options.execute, openPath: options.openPath, log: options.log,
     }
     const repo = options.repo?.trim() || defaultUpdateRepo
     if (!validUpdateRepo(repo)) throw new UpdateError('更新仓库名称无效。')
@@ -115,6 +115,10 @@ export class Updater {
       if (this.abort.signal.aborted) return
       const reason = label + '失败。' + message(error)
       this.options.log?.(reason)
+      if (!(error instanceof UpdateError)) {
+        const detail = updateErrorDetail(error)
+        if (detail) this.options.log?.(label + '诊断信息：' + detail)
+      }
       this.set({ phase: silent ? 'idle' : 'error', error: silent ? '' : reason,
         speedBytesPerSec: 0, downloadedPath: '', checkedAt: this.state.checkedAt || Date.now() })
       if (!silent) throw new UpdateError(reason)
@@ -280,6 +284,7 @@ export class Updater {
         await rm(path, { force: true })
         throw new UpdateError('安装包已被修改，请重新下载。')
       }
+      await this.options.beforeInstall?.()
       await prepareInstall(this.runtime, path, target)
       this.options.quit()
     })

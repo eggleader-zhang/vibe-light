@@ -239,6 +239,63 @@ test('更新设置独立保存，拒绝无效地址并限制可打开的仓库�
   assert.deepEqual(opened, [runtime.state.update.releaseUrl])
 })
 
+function installFixture(t: TestContext, fail: boolean) {
+  const { runtime, status, order } = fixture(t)
+  runtime.state.status = status
+  const managing = t.mock.getter(runtime.agent, 'managing', () => true)
+  t.mock.method(runtime.agent, 'pause', async () => {
+    await Promise.resolve()
+    managing.mock.restore()
+    order.push('暂停')
+  })
+  runtime.onChange = () => {
+    if (runtime.state.busy && !runtime.state.status) order.push('清空状态')
+  }
+  t.mock.method(runtime.updater, 'installUpdate', async () => {
+    order.push('校验完成')
+    await runtime.updater['options'].beforeInstall?.()
+    order.push('启动安装程序')
+    if (fail) throw new Error('安装程序被拦截')
+  })
+  return { runtime, order, managing, status }
+}
+
+test('自动安装前暂停托管代理并推送空状态，不改变暂停偏好', async t => {
+  const { runtime, order } = installFixture(t, false)
+  await runtime.installUpdate()
+  assert.deepEqual(order, ['校验完成', '暂停', '清空状态', '启动安装程序'])
+  assert.equal(runtime.state.status, null)
+  assert.equal(runtime.state.prefs.paused, false)
+})
+
+test('安装启动失败时恢复本次暂停的托管代理，保留原安装错误', async t => {
+  const { runtime, order } = installFixture(t, true)
+  await assert.rejects(runtime.installUpdate(), /安装程序被拦截/)
+  assert.deepEqual(order, ['校验完成', '暂停', '清空状态', '启动安装程序', '启动'])
+  assert.equal(runtime.state.busy, false)
+})
+
+test('应用正在退出时安装失败，不再恢复托管代理', async t => {
+  const { runtime, order } = installFixture(t, true)
+  await Promise.all([assert.rejects(runtime.installUpdate(), /安装程序被拦截/), runtime.dispose()])
+  assert.ok(!order.includes('启动'))
+})
+
+test('安装失败时不接管独立代理', async t => {
+  const { runtime, order, managing, status } = installFixture(t, true)
+  managing.mock.restore()
+  await assert.rejects(runtime.installUpdate(), /安装程序被拦截/)
+  assert.deepEqual(order, ['校验完成', '启动安装程序'])
+  assert.equal(runtime.state.status, status)
+})
+
+test('恢复托管代理失败时仅记录日志，不覆盖安装错误', async t => {
+  const { runtime } = installFixture(t, true)
+  t.mock.method(runtime.agent, 'resume', async () => { throw new Error('启动超时') })
+  await assert.rejects(runtime.installUpdate(), /安装程序被拦截/)
+  assert.match(runtime.logs.format(), /无法恢复后台代理.*启动超时/)
+})
+
 test('启动十五秒后只静默检查一次，提前退出时取消定时任务', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   const first = fixture(t).runtime, second = fixture(t).runtime
