@@ -41,6 +41,11 @@ func TestMain(m *testing.M) {
 	if mode == "" {
 		os.Exit(m.Run())
 	}
+	// 所有假 agy 子进程都必须收到禁用自动更新的开关，否则使用独立退出码失败。
+	if os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") != "true" {
+		fmt.Fprintln(os.Stderr, "AGY_CLI_DISABLE_AUTO_UPDATE 必须为 true")
+		os.Exit(7)
+	}
 	if trace := os.Getenv("VIBE_TEST_AGY_TRACE"); trace != "" {
 		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 		if err != nil {
@@ -143,6 +148,7 @@ func TestAgyExec(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://parent-proxy")
 	t.Setenv("VIBE_TOKEN", "private-token")
 	t.Setenv("VIBE_AGY_PROXY_URL", "http://private-proxy")
+	t.Setenv("AGY_CLI_DISABLE_AUTO_UPDATE", "false")
 	runner := agyExec{proxyURL: "http://child-proxy:8080"}
 	if _, err := runner.run(t.Context(), path, "login"); err == nil {
 		t.Fatal("执行了白名单外的命令")
@@ -153,7 +159,8 @@ func TestAgyExec(t *testing.T) {
 	if state, email, err := readAgyLogin(t.Context(), runner, path); state != "signed_out" || email != "" || err != nil {
 		t.Fatalf("未将非零退出码识别为登出：%s，%s，%v", state, email, err)
 	}
-	if raw, err := readAgyUsage(t.Context(), runner, path); err != nil || string(raw) != `{"test":true}` || os.Getenv("HTTP_PROXY") != "http://parent-proxy" {
+	if raw, err := readAgyUsage(t.Context(), runner, path); err != nil || string(raw) != `{"test":true}` ||
+		os.Getenv("HTTP_PROXY") != "http://parent-proxy" || os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") != "false" {
 		t.Fatalf("代理环境隔离或标准输出读取失败：%s，%v", raw, err)
 	}
 	t.Setenv("VIBE_TEST_AGY_MODE", "overflow")
@@ -165,6 +172,64 @@ func TestAgyExec(t *testing.T) {
 	defer cancel()
 	if _, err := readAgyVersion(ctx, runner, path); !errors.Is(err, errAgyTimeout) {
 		t.Errorf("没有遵守上层超时：%v", err)
+	}
+}
+
+func TestAgyEnvironment(t *testing.T) {
+	countKey := func(env []string, key string) (int, string) {
+		t.Helper()
+		count, value := 0, ""
+		for _, entry := range env {
+			k, v, _ := strings.Cut(entry, "=")
+			if strings.EqualFold(k, key) {
+				count++
+				value = v
+			}
+		}
+		return count, value
+	}
+	parent := []string{
+		"agy_cli_disable_auto_update=0",
+		"AGY_CLI_DISABLE_AUTO_UPDATE=false",
+		"VIBE_TOKEN=vibe-token",
+		"vibe_agy_proxy_url=http://private-proxy",
+		"HTTP_PROXY=http://parent-proxy",
+		"HTTPS_PROXY=http://parent-proxy",
+		"ALL_PROXY=http://parent-proxy",
+		"http_proxy=http://parent-proxy",
+		"https_proxy=http://parent-proxy",
+		"all_proxy=http://parent-proxy",
+		"KEEP=1",
+	}
+	for _, tc := range []struct {
+		name, proxy string
+		wantProxy   string
+	}{
+		{"注入代理", "http://child-proxy:8080", "http://child-proxy:8080"},
+		{"不注入代理", "", "http://parent-proxy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := agyEnvironment(parent, tc.proxy)
+			if count, value := countKey(env, "AGY_CLI_DISABLE_AUTO_UPDATE"); count != 1 || value != "true" {
+				t.Errorf("自动更新开关去重或替换失败：出现 %d 次，值 %q", count, value)
+			}
+			for _, key := range []string{"VIBE_TOKEN", "VIBE_AGY_PROXY_URL"} {
+				if count, _ := countKey(env, key); count != 0 {
+					t.Errorf("敏感变量 %s 未被剔除", key)
+				}
+			}
+			for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"} {
+				if count, value := countKey(env, key); count != 2 || value != tc.wantProxy {
+					t.Errorf("代理变量 %s 处理错误：出现 %d 次，值 %q", key, count, value)
+				}
+			}
+			if !slices.Contains(env, "KEEP=1") {
+				t.Error("普通环境变量未保留")
+			}
+		})
+	}
+	if count, value := countKey(agyEnvironment([]string{"PATH=/usr/bin"}, ""), "AGY_CLI_DISABLE_AUTO_UPDATE"); count != 1 || value != "true" {
+		t.Errorf("缺少自动更新开关时未追加：出现 %d 次，值 %q", count, value)
 	}
 }
 

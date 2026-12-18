@@ -133,11 +133,13 @@ func (a agyExec) run(parent context.Context, path string, command agyCommand) ([
 }
 
 func agyEnvironment(env []string, proxy string) []string {
-	child := make([]string, 0, len(env)+6)
+	// 预分配容量：最多追加 6 个代理变量和 1 个自动更新开关。
+	child := make([]string, 0, len(env)+7)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(key) {
-		case "VIBE_TOKEN", "VIBE_AGY_PROXY_URL":
+		case "VIBE_TOKEN", "VIBE_AGY_PROXY_URL", "AGY_CLI_DISABLE_AUTO_UPDATE":
+			// 剔除敏感变量，并按大小写无关方式去除旧的自动更新开关，避免重复或旧值干扰。
 			continue
 		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
 			if proxy != "" {
@@ -151,6 +153,8 @@ func agyEnvironment(env []string, proxy string) []string {
 			child = append(child, key+"="+proxy)
 		}
 	}
+	// 始终禁用 agy 后台自动更新，避免其派生无隐藏窗口的孙子进程或抢占锁。
+	child = append(child, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
 	return child
 }
 
