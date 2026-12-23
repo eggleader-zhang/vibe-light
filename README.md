@@ -226,3 +226,7 @@ python3 firmware/protocol/tools/generate_v2_test_vectors.py
 | 手动运行 | `release_tag` 优先于所选引用。`main-*` 标记为预发布，`dev` 只构建，其余有效标签正式发布。留空时沿用上面的规则，其他引用以 `dev` 测试和构建 |
 
 如需让应用内更新发现手动发布的版本，请使用 `v1.2.3` 这样的 SemVer 标签或标准的 `main-YYYYMMDD-<7位SHA>` 标签。其他自定义名称可在发布页手动下载。
+
+## 许可协议
+
+本项目采用 **MIT + NO CLAUDE License (MITNC-1.0)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`），详情见 [LICENSE](LICENSE)。

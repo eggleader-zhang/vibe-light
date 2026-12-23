@@ -2,6 +2,7 @@
   "name": "vibe-light",
   "productName": "Vibe Light",
   "version": "1.0.0",
+  "license": "LicenseRef-MITNC-1.0",
   "private": true,
   "description": "在系统托盘查看本机智能体状态，管理连接与事件上报。",
   "author": "Vibe Light",
