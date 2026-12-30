@@ -83,6 +83,10 @@ xattr -cr /Applications/Vibe\ Light.app
 
 Codex 和 Claude Code 的 `PermissionRequest` 持续 1.5 秒后才亮黄灯，避免短暂授权引起灯色闪烁。Claude Code 的托管 `Notification` 只订阅 `elicitation_dialog`，空闲提醒 `idle_prompt` 不会触发黄灯。Hook 不向 Claude Code 输出内容，也不参与权限决策。
 
+**Codex 升级提示**　从 v1.2.3 起，Vibe Light 将 Codex 的 `SessionEnd` 超时设为 3 秒。若旧配置仍提示 `clamping SessionEnd hook timeout to 3s`，升级后在「自动适配」中关闭再开启一次 Codex，或用新版命令行引擎执行 `vibe-agent install codex`。此警告表示 Codex 已自动缩短超时，会话仍可正常上报。
+
+如果显示「已自动适配」却看不到新任务，请在 Codex 桌面端的「设置 → Hooks」或 CLI 的 `/hooks` 中检查是否有待审核的 Hook。核对命令指向本机的 `vibe-agent` 后再信任，并发起新任务验证。详见 [Codex Hook 审核说明](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)。
+
 如果 Claude Code 使用自定义目录，请让 Vibe Light 启动时也能读取同一个 `CLAUDE_CONFIG_DIR`。引擎只管理 `settings.json` 顶层 `hooks` 中由 `vibe-agent` 托管的条目，保留其他设置和自定义 Hook。
 
 ## 无界面环境使用命令行引擎
