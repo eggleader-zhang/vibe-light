@@ -73,7 +73,12 @@ func binaryPath(explicit string) (string, error) {
 
 func makeHook(goos, binary, socket, harness, event string) (commandHook, error) {
 	command, err := buildHookCommandForOS(goos, binary, socket, harness, event)
-	return commandHook{Type: "command", Command: command, Timeout: 5}, err
+	timeout := 5
+	if harness == Codex && event == sessionEnd {
+		// Codex 限制 SessionEnd 最多 3 秒，超出时会在加载 Hook 时警告。
+		timeout = 3
+	}
+	return commandHook{Type: "command", Command: command, Timeout: timeout}, err
 }
 
 func buildHookCommandForOS(goos, binary, socket, harness, event string) (string, error) {

@@ -38,6 +38,25 @@ func TestBuildHookCommandForOS(t *testing.T) {
 	}
 }
 
+func TestHookTimeoutByEvent(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		for _, tc := range []struct {
+			harness, event string
+			want           int
+		}{
+			{Codex, sessionEnd, 3},
+			{Codex, stop, 5},
+			{Claude, sessionEnd, 5},
+			{Antigravity, stop, 5},
+		} {
+			hook, err := makeHook(goos, "vibe-agent", "", tc.harness, tc.event)
+			if err != nil || hook.Timeout != tc.want {
+				t.Errorf("%s %s %s 超时为 %d 秒，期望 %d 秒，错误 %v", goos, tc.harness, tc.event, hook.Timeout, tc.want, err)
+			}
+		}
+	}
+}
+
 func TestWindowsHookCommand(t *testing.T) {
 	const (
 		binary  = `C:\Users\eggleader\AppData\Local\VibeLight\bin\vibe-agent.exe`
