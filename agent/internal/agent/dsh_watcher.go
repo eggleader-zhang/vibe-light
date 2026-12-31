@@ -25,6 +25,7 @@ type dshWatcher struct {
 	dir     string
 	publish func(dshUpdate)
 	logs    map[string]*dshLog
+	dirs    map[string]os.FileInfo
 	decoder *zstd.Decoder
 }
 
@@ -40,20 +41,6 @@ type dshLog struct {
 	session dshSession
 }
 
-func (w *dshWatcher) run(ctx context.Context, interval time.Duration) {
-	defer w.close()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		w.scan(ctx, time.Now())
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
 func (w *dshWatcher) close() {
 	if w.decoder != nil {
 		w.decoder.Close()
@@ -64,6 +51,8 @@ func (w *dshWatcher) close() {
 func (w *dshWatcher) scan(ctx context.Context, now time.Time) {
 	initial := w.logs == nil
 	logs := make(map[string]*dshLog, len(w.logs))
+	dirs := make(map[string]os.FileInfo)
+	dirs[w.dir], _ = os.Stat(w.dir)
 	projects, _ := os.ReadDir(w.dir)
 	for _, project := range projects {
 		if ctx.Err() != nil {
@@ -73,6 +62,7 @@ func (w *dshWatcher) scan(ctx context.Context, now time.Time) {
 			continue
 		}
 		projectDir := filepath.Join(w.dir, project.Name())
+		dirs[projectDir], _ = project.Info()
 		sessions, _ := os.ReadDir(projectDir)
 		for _, session := range sessions {
 			if ctx.Err() != nil {
@@ -105,7 +95,7 @@ func (w *dshWatcher) scan(ctx context.Context, now time.Time) {
 					}
 				}
 				logs[path] = log
-				if log.info != nil && info.Size() == log.info.Size() && info.ModTime().Equal(log.info.ModTime()) {
+				if sameDSHFile(log.info, info) {
 					continue
 				}
 				w.readLog(ctx, path, log, compressed)
@@ -113,6 +103,7 @@ func (w *dshWatcher) scan(ctx context.Context, now time.Time) {
 		}
 	}
 	w.logs = logs
+	w.dirs = dirs
 }
 
 func (w *dshWatcher) readLog(ctx context.Context, path string, log *dshLog, compressed bool) {
