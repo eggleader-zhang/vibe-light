@@ -38,6 +38,11 @@ type reportState struct {
 }
 
 func RunDaemon(ctx context.Context, config Config, logger *log.Logger) error {
+	return RunDesktopDaemon(ctx, config, logger, nil, nil)
+}
+
+// RunDesktopDaemon 可选地接收父进程的只读状态查询。命令行和服务启动方式保持原样。
+func RunDesktopDaemon(ctx context.Context, config Config, logger *log.Logger, input io.Reader, output io.Writer) error {
 	d, err := newDaemon(config, logger)
 	if err != nil {
 		return err
@@ -55,6 +60,15 @@ func RunDaemon(ctx context.Context, config Config, logger *log.Logger) error {
 	defer client.CloseIdleConnections()
 	d.usage = newAntigravityUsage(d.config, agyExec{proxyURL: d.config.AgyProxyURL})
 	d.logger.Printf("本机代理已监听 %s", d.config.publicText(socket))
+	if input != nil && output != nil {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			defer cancel()
+			d.statusPipe(ctx, input, output)
+		}()
+		return d.serve(ctx, listener, client)
+	}
 	return d.serve(ctx, listener, client)
 }
 
@@ -205,6 +219,11 @@ func (d *daemon) receiveDSH(update dshUpdate) {
 }
 
 func (d *daemon) receiveStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(d.statusSnapshot())
+}
+
+func (d *daemon) statusSnapshot() StatusSnapshot {
 	report, updatedAt, last := d.snapshot()
 	counts, agents := model.SummarizeAgents(report.Agents)
 	status := StatusSnapshot{
@@ -223,8 +242,7 @@ func (d *daemon) receiveStatus(w http.ResponseWriter, r *http.Request) {
 		snapshot := d.usage.snapshot()
 		status.Antigravity = &snapshot
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(status)
+	return status
 }
 
 func (d *daemon) snapshot() (model.Report, int64, reportState) {

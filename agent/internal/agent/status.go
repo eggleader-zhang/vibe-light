@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"text/tabwriter"
 	"time"
 
@@ -36,6 +38,26 @@ type AntigravityStatus struct {
 	LastAttemptAt    int64  `json:"lastAttemptAt"`
 	LastError        string `json:"lastError,omitempty"`
 	NextSyncAt       int64  `json:"nextSyncAt"`
+}
+
+// 专用管道仅接受请求序号，不能传入路径、命令或写操作。每次都生成新的本机快照。
+func (d *daemon) statusPipe(ctx context.Context, input io.Reader, output io.Writer) {
+	reader := bufio.NewScanner(input)
+	reader.Buffer(make([]byte, 128), 128)
+	encoder := json.NewEncoder(output)
+	for reader.Scan() && ctx.Err() == nil {
+		id, err := strconv.ParseUint(reader.Text(), 10, 53)
+		if err != nil || id == 0 {
+			return
+		}
+		reply := struct {
+			ID     uint64         `json:"id"`
+			Status StatusSnapshot `json:"status"`
+		}{id, d.statusSnapshot()}
+		if encoder.Encode(reply) != nil {
+			return
+		}
+	}
 }
 
 func QueryStatus(parent context.Context, socket string) (StatusSnapshot, error) {

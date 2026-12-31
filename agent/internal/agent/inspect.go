@@ -29,6 +29,7 @@ type Inspection struct {
 	DefaultDeviceName string            `json:"defaultDeviceName"`
 	CurrentBinary     string            `json:"currentBinary"`
 	DaemonRunning     bool              `json:"daemonRunning"`
+	StatusStdio       bool              `json:"statusStdio"`
 	Harnesses         HarnessInspection `json:"harnesses"`
 }
 
@@ -97,6 +98,7 @@ func inspect(ctx context.Context, options InspectOptions, query func(context.Con
 	}
 	_, statErr := os.Stat(path)
 	result := Inspection{
+		StatusStdio:   true,
 		ConfigSummary: cfg.summary(path), ConfigExists: statErr == nil, CurrentBinary: binary,
 		DefaultDeviceID: defaults.DeviceID, DefaultDeviceName: defaults.DeviceName,
 	}

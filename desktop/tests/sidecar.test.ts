@@ -1,10 +1,50 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Sidecar } from '../electron/sidecar.ts'
 import { LogBuffer } from '../electron/logs.ts'
+
+test('托管 Go 代理连续查询状态只启动一个 daemon', {
+  skip: process.platform === 'win32' || !process.env.VIBE_AGENT_BIN,
+}, async t => {
+  // Unix socket 的路径长度有限。隔离主目录、配置和上报端点，避免读取开发机凭据。
+  const root = await mkdtemp('/tmp/vibe-pipe-')
+  const server = createServer((_request, response) => response.end('{}'))
+  const logs = new LogBuffer()
+  const wrapper = join(root, 'wrapper')
+  const agent = new Sidecar({ packaged: false, appPath: root, resourcesPath: root,
+    log: (source, text) => logs.add(source, text), onDaemonExit: () => {} }, wrapper)
+  t.after(async () => {
+    await agent.dispose()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await rm(root, { recursive: true, force: true })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  await copyFile(process.env.VIBE_AGENT_BIN!, join(root, 'agent'))
+  await writeFile(join(root, 'config.json'), JSON.stringify({
+    deviceName: '只读快照测试机', deviceId: 'desktop-test',
+    relayUrl: 'http://127.0.0.1:' + address.port, token: 'test-report-token',
+    socketPath: join(root, 'agent.sock'), dshSessionsDir: 'off', antigravityUsageEnabled: false,
+  }), { mode: 0o600 })
+  await writeFile(wrapper, `#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+echo "$*" >> calls
+exec env -i HOME="$PWD" PATH=/usr/bin:/bin VIBE_CONFIG="$PWD/config.json" "$PWD/agent" "$@"
+`, { mode: 0o755 })
+  assert.equal((await agent.inspect()).statusStdio, true)
+  await agent.resume()
+  assert.equal((await agent.waitReady()).deviceName, '只读快照测试机')
+  for (let i = 0; i < 12; i++) assert.equal((await agent.getStatus()).deviceId, 'desktop-test')
+  await agent.pause()
+  const commands = (await readFile(join(root, 'calls'), 'utf8')).trim().split('\n')
+  assert.deepEqual(commands, ['inspect --json --binary ' + wrapper, 'daemon --status-stdio'])
+  assert.doesNotMatch(logs.format(), /test-report-token|只读快照测试机|lastLatencyMs/)
+})
 
 // 此替身只在独立目录内记录调用。Windows 的真实 exe 由契约测试直接运行。
 test('同步、路径自愈、命令参数、超时退避及主动停止', { skip: process.platform === 'win32' }, async t => {

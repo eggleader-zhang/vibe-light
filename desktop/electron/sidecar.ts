@@ -6,6 +6,7 @@ import { access, chmod, copyFile, mkdir, rename, rm, stat } from 'node:fs/promis
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { StatusPipe } from './status-pipe.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { redactLog, stableBinaryPath } from '../shared/helpers.ts'
 import type { AntigravityStatus, ConfigPayload, ConfigSummary, ConnectionResult, HookOptions, HooksResult,
@@ -40,6 +41,8 @@ export class Sidecar {
   readonly stablePath: string
   private options: SidecarOptions
   private child: ChildProcess | null = null
+  private supportsStatusPipe = false
+  private statusPipe?: StatusPipe
   private closed: Promise<void> = Promise.resolve()
   private retry?: NodeJS.Timeout
   private failures = 0
@@ -147,8 +150,10 @@ export class Sidecar {
     })
   }
 
-  inspect() {
-    return this.json<Inspection>(['inspect', '--json', '--binary', this.stablePath])
+  async inspect() {
+    const result = await this.json<Inspection>(['inspect', '--json', '--binary', this.stablePath])
+    this.supportsStatusPipe = result.statusStdio === true
+    return result
   }
   testConnection(payload: Pick<ConfigPayload, 'relayUrl' | 'token' | 'deviceId' | 'deviceName'>) {
     return this.json<ConnectionResult>(['test-connection', '--stdin-json'], payload)
@@ -164,7 +169,9 @@ export class Sidecar {
     return this.json<HooksResult>(['uninstall', target, '--json'])
   }
   async getStatus() {
-    const status = await this.json<StatusSnapshot>(['status', '--json'])
+    const status = this.statusPipe
+      ? await this.statusPipe.read()
+      : await this.json<StatusSnapshot>(['status', '--json'])
     if (status.antigravity) status.antigravity = usageStatus(status.antigravity)
     status.lastError = redactLog(status.lastError ?? '')
     return status
@@ -176,10 +183,14 @@ export class Sidecar {
   private start(): Promise<void> {
     if (!this.wanted || this.disposed || this.child) return Promise.resolve()
     const started = Date.now()
-    const child = spawn(this.stablePath, ['daemon'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const args = this.supportsStatusPipe ? ['daemon', '--status-stdio'] : ['daemon']
+    const child = spawn(this.stablePath, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     this.child = child
     this.lastExit = ''
+    if (this.supportsStatusPipe) this.statusPipe = new StatusPipe(child.stdin, child.stdout)
+    else child.stdin.end()
     for (const [stream, source] of [[child.stdout, '代理输出'], [child.stderr, '代理错误']] as const) {
+      if (this.statusPipe && stream === child.stdout) continue
       const lines = createInterface({ input: stream, crlfDelay: Infinity })
       lines.on('line', line => {
         const message = redactLog(line)
@@ -188,6 +199,8 @@ export class Sidecar {
       })
     }
     this.closed = new Promise(done => child.once('close', (code, signal) => {
+      this.statusPipe?.close()
+      this.statusPipe = undefined
       this.child = null
       done()
       if (!this.wanted || this.disposed) return
@@ -235,6 +248,7 @@ export class Sidecar {
     this.retry = undefined
     const child = this.child
     if (!child) return
+    this.statusPipe?.close()
     const force = setTimeout(() => child.kill('SIGKILL'), 3000)
     let deadline: NodeJS.Timeout | undefined
     try {

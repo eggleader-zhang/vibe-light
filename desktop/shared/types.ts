@@ -103,6 +103,7 @@ export interface Inspection extends ConfigSummary {
   defaultDeviceName: string
   currentBinary: string
   daemonRunning: boolean
+  statusStdio?: boolean
   harnesses: HarnessInspection
 }
 export interface HooksResult {

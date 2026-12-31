@@ -45,7 +45,7 @@ func run(args []string, input io.Reader, output, stderr io.Writer) error {
 	args = args[1:]
 	switch command {
 	case "daemon":
-		return runDaemon(args, *configPath, stderr)
+		return runDaemon(args, *configPath, input, output, stderr)
 	case "hook":
 		runHook(args, *configPath, input, output)
 		return nil
@@ -113,18 +113,28 @@ func printVersion(args []string, output io.Writer) error {
 	return err
 }
 
-func runDaemon(args []string, configPath string, stderr io.Writer) error {
-	config, err := loadDaemonConfig(args, configPath, stderr)
+func runDaemon(args []string, configPath string, input io.Reader, output, stderr io.Writer) error {
+	var pipe bool
+	config, err := daemonOptions(args, configPath, stderr, &pipe)
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return agent.RunDaemon(ctx, config, log.New(stderr, "", log.LstdFlags))
+	logger := log.New(stderr, "", log.LstdFlags)
+	if pipe {
+		return agent.RunDesktopDaemon(ctx, config, logger, input, output)
+	}
+	return agent.RunDaemon(ctx, config, logger)
 }
 
 func loadDaemonConfig(args []string, configPath string, stderr io.Writer) (agent.Config, error) {
+	return daemonOptions(args, configPath, stderr, new(bool))
+}
+
+func daemonOptions(args []string, configPath string, stderr io.Writer, pipe *bool) (agent.Config, error) {
 	set := flags("daemon", stderr)
+	set.BoolVar(pipe, "status-stdio", false, "通过桌面父进程的标准输入输出管道查询状态")
 	set.StringVar(&configPath, "config", configPath, "代理配置文件路径")
 	set.String("relay-url", "", "中转服务基址")
 	set.String("token", "", "中转服务上报密钥")
